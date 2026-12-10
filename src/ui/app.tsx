@@ -77,21 +77,48 @@ export function App({ engine }: { engine: Engine }) {
 
       <section class="stats">
         <div class="stat">
-          <span class="stat__label">Кредиты</span>
-          <strong class="stat__value">{money.format(state.credits)}</strong>
+          <span class="stat__label">Касса игрока</span>
+          <strong class="stat__value">{money.format(state.playerCents / 100)}</strong>
         </div>
         <div class="stat">
-          <span class="stat__label">Доход</span>
-          <strong class="stat__value">{integer.format(state.revenue)}</strong>
+          <span class="stat__label">Государство</span>
+          <strong class="stat__value">{money.format(state.stateCents / 100)}</strong>
         </div>
         <div class="stat">
-          <span class="stat__label">Содержание</span>
-          <strong class="stat__value">{integer.format(state.upkeep)}</strong>
+          <span class="stat__label">Выпущено</span>
+          <strong class="stat__value">{money.format(state.emittedCents / 100)}</strong>
         </div>
         <div class="stat">
           <span class="stat__label">Сделок</span>
           <strong class="stat__value">{integer.format(state.trades)}</strong>
         </div>
+      </section>
+
+      <section class="panel">
+        <h2 class="panel__title">Последние проводки</h2>
+        <ul class="list">
+          {state.recent.length === 0 ? (
+            <li class="posting posting--empty">Проводок пока нет</li>
+          ) : (
+            state.recent
+              .slice()
+              .reverse()
+              .map((posting) => (
+                <li key={`${posting.tick}-${posting.reason}-${posting.from}-${posting.to}`} class="posting">
+                  <div class="posting__head">
+                    <span class="posting__route">
+                      {posting.from} → {posting.to}
+                    </span>
+                    <span class="posting__amount">{money.format(posting.amountCents / 100)}</span>
+                  </div>
+                  <div class="posting__body">
+                    <span>тик {integer.format(posting.tick)}</span>
+                    <span>{posting.reason}</span>
+                  </div>
+                </li>
+              ))
+          )}
+        </ul>
       </section>
 
       <section class="panel">

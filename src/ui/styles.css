@@ -190,22 +190,48 @@ body {
 }
 
 .market,
-.ship {
+.ship,
+.posting {
   padding: 10px 0;
   border-top: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .market:first-child,
-.ship:first-child {
+.ship:first-child,
+.posting:first-child {
   border-top: none;
 }
 
 .market__head,
-.ship__head {
+.ship__head,
+.posting__head {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
   gap: 10px;
+}
+
+.posting__route {
+  font-size: 14px;
+}
+
+.posting__amount {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.posting__body {
+  display: flex;
+  gap: 10px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.posting--empty {
+  color: var(--muted);
+  font-size: 13px;
 }
 
 .market__name,

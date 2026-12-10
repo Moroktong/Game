@@ -1,10 +1,19 @@
 /**
- * Адаптер между ядром и интерфейсом.
+ * Адаптер между прототипом и интерфейсом.
  * Ядро живёт здесь, UI получает только снимки (EngineSnapshot) и команды.
+ * Деньги в снимке — из книги проводок: балансы player/state, выпуск и журнал.
  */
 import { formatGameDate, gameDate } from '../core/calendar';
-import type { Scenario } from '../core/types';
-import { createWorld, stateHash, step, type World } from '../core/world';
+import { balance, MINT_ACCOUNT_ID, recentPostings } from '../core/ledger';
+import {
+  createPrototypeWorld,
+  PLAYER_ACCOUNT_ID,
+  prototypeStateHash,
+  STATE_ACCOUNT_ID,
+  stepPrototype,
+  type PrototypeScenario,
+  type PrototypeWorld,
+} from '../prototype/market';
 
 export type Speed = 0 | 1 | 10 | 100;
 
@@ -26,9 +35,17 @@ export interface ShipView {
   status: string;
   cargo: number;
   capacity: number;
-  credits: number;
   profit: number;
   trades: number;
+}
+
+/** Проводка в снимке: суммы в сотых долях кредита. */
+export interface PostingView {
+  tick: number;
+  from: string;
+  to: string;
+  amountCents: number;
+  reason: string;
 }
 
 export interface EngineSnapshot {
@@ -38,13 +55,18 @@ export interface EngineSnapshot {
   date: string;
   day: number;
   hour: number;
-  credits: number;
-  hash: string;
-  revenue: number;
-  upkeep: number;
+  /** Балансы книги в сотых долях кредита. */
+  playerCents: number;
+  stateCents: number;
+  emittedCents: number;
+  postings: number;
+  rejectedPostings: number;
   trades: number;
+  hash: string;
   markets: MarketView[];
   ships: ShipView[];
+  /** Последние 20 проводок, старые первыми. */
+  recent: PostingView[];
 }
 
 export interface Engine {
@@ -56,19 +78,20 @@ export interface Engine {
 }
 
 export interface EngineOptions {
-  scenario: Scenario;
+  scenario: PrototypeScenario;
   seed: number;
   /** Сколько игровых часов проходит за реальную секунду при скорости x1. */
   hoursPerSecond?: number;
 }
 
 const MAX_TICKS_PER_FRAME = 600;
+const RECENT_POSTINGS = 20;
 
 export function createEngine(options: EngineOptions): Engine {
   const scenario = options.scenario;
   const hoursPerSecond = options.hoursPerSecond ?? 1;
 
-  let world: World = createWorld(scenario, options.seed);
+  let world: PrototypeWorld = createPrototypeWorld(scenario, options.seed);
   let speed: Speed = 1;
   let accumulator = 0;
   let lastTimestamp: number | null = null;
@@ -78,6 +101,9 @@ export function createEngine(options: EngineOptions): Engine {
 
   const snapshot = (): EngineSnapshot => {
     const date = gameDate(world.startEpochDay, world.tick, world.hoursPerDay);
+    const ledger = world.ledger;
+    const accountName = (id: string): string => ledger.accounts.get(id)?.name ?? id;
+
     return {
       seed: world.seed,
       speed,
@@ -85,11 +111,13 @@ export function createEngine(options: EngineOptions): Engine {
       date: formatGameDate(date),
       day: Math.floor(world.tick / world.hoursPerDay),
       hour: date.hour,
-      credits: world.credits,
-      hash: stateHash(world),
-      revenue: world.ledger.revenue,
-      upkeep: world.ledger.upkeep,
-      trades: world.ledger.trades,
+      playerCents: balance(ledger, PLAYER_ACCOUNT_ID),
+      stateCents: balance(ledger, STATE_ACCOUNT_ID),
+      emittedCents: -balance(ledger, MINT_ACCOUNT_ID),
+      postings: ledger.postings,
+      rejectedPostings: ledger.rejectedPostings,
+      trades: world.ships.reduce((sum, ship) => sum + ship.trades, 0),
+      hash: prototypeStateHash(world),
       markets: world.markets.map((market) => ({
         id: market.id,
         name: market.name,
@@ -110,11 +138,17 @@ export function createEngine(options: EngineOptions): Engine {
           status: ship.mode === 'travel' ? `${location} → ${destination} (${ship.eta} ч)` : `в порту: ${location}`,
           cargo: ship.cargo,
           capacity: ship.capacity,
-          credits: ship.credits,
           profit: ship.profit,
           trades: ship.trades,
         };
       }),
+      recent: recentPostings(ledger, RECENT_POSTINGS).map((posting) => ({
+        tick: posting.tick,
+        from: accountName(posting.from),
+        to: accountName(posting.to),
+        amountCents: posting.amount,
+        reason: posting.reason,
+      })),
     };
   };
 
@@ -126,7 +160,7 @@ export function createEngine(options: EngineOptions): Engine {
   const tickWorld = (count: number): void => {
     const ticks = Math.min(count, MAX_TICKS_PER_FRAME);
     for (let index = 0; index < ticks; index += 1) {
-      step(world);
+      stepPrototype(world);
     }
   };
 
@@ -168,7 +202,7 @@ export function createEngine(options: EngineOptions): Engine {
       notify();
     },
     newGame(seed) {
-      world = createWorld(scenario, seed);
+      world = createPrototypeWorld(scenario, seed);
       accumulator = 0;
       lastTimestamp = null;
       notify();

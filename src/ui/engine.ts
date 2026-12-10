@@ -1,7 +1,7 @@
 /**
  * Адаптер между прототипом и интерфейсом.
  * Ядро живёт здесь, UI получает только снимки (EngineSnapshot) и команды.
- * Деньги в снимке — из книги проводок: балансы player/state, выпуск и журнал.
+ * Деньги в снимке — из книги проводок: балансы player/treasury, выпуск и журнал.
  */
 import { formatGameDate, gameDate } from '../core/calendar';
 import { balance, MINT_ACCOUNT_ID, recentPostings } from '../core/ledger';
@@ -9,7 +9,7 @@ import {
   createPrototypeWorld,
   PLAYER_ACCOUNT_ID,
   prototypeStateHash,
-  STATE_ACCOUNT_ID,
+  TREASURY_ACCOUNT_ID,
   stepPrototype,
   type PrototypeScenario,
   type PrototypeWorld,
@@ -57,6 +57,8 @@ export interface EngineSnapshot {
   hour: number;
   /** Балансы книги в сотых долях кредита. */
   playerCents: number;
+  treasuryCents: number;
+  /** @deprecated временный алиас treasuryCents, удаляется в коммите 6 */
   stateCents: number;
   emittedCents: number;
   postings: number;
@@ -112,7 +114,8 @@ export function createEngine(options: EngineOptions): Engine {
       day: Math.floor(world.tick / world.hoursPerDay),
       hour: date.hour,
       playerCents: balance(ledger, PLAYER_ACCOUNT_ID),
-      stateCents: balance(ledger, STATE_ACCOUNT_ID),
+      treasuryCents: balance(ledger, TREASURY_ACCOUNT_ID),
+      stateCents: balance(ledger, TREASURY_ACCOUNT_ID),
       emittedCents: -balance(ledger, MINT_ACCOUNT_ID),
       postings: ledger.postings,
       rejectedPostings: ledger.rejectedPostings,

@@ -58,8 +58,6 @@ export interface EngineSnapshot {
   /** Балансы книги в сотых долях кредита. */
   playerCents: number;
   treasuryCents: number;
-  /** @deprecated временный алиас treasuryCents, удаляется в коммите 6 */
-  stateCents: number;
   emittedCents: number;
   postings: number;
   rejectedPostings: number;
@@ -115,7 +113,6 @@ export function createEngine(options: EngineOptions): Engine {
       hour: date.hour,
       playerCents: balance(ledger, PLAYER_ACCOUNT_ID),
       treasuryCents: balance(ledger, TREASURY_ACCOUNT_ID),
-      stateCents: balance(ledger, TREASURY_ACCOUNT_ID),
       emittedCents: -balance(ledger, MINT_ACCOUNT_ID),
       postings: ledger.postings,
       rejectedPostings: ledger.rejectedPostings,

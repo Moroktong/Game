@@ -137,8 +137,6 @@ export interface PrototypeWorld extends World {
 
 export const PLAYER_ACCOUNT_ID = 'player';
 export const TREASURY_ACCOUNT_ID = 'treasury';
-// TODO временный алиас, удаляется в коммите 6
-export const STATE_ACCOUNT_ID = TREASURY_ACCOUNT_ID;
 
 /** Стартовые суммы в сотых долях кредита: 1 000 000.00 и 200 000.00 кр. */
 export const PLAYER_OPENING_BALANCE = 100_000_000;

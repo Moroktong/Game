@@ -1,0 +1,80 @@
+name: sim
+
+on:
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: 'Seed симуляции'
+        required: true
+        default: '42'
+        type: string
+      ticks:
+        description: 'Число тиков'
+        required: true
+        default: '10000'
+        type: string
+      scenario:
+        description: 'Сценарий из data/scenarios, без .json'
+        required: true
+        default: 'prototype-market'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  sim:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Sim
+        run: |
+          set -o pipefail
+          npm run sim -- --seed "${{ inputs.seed }}" --ticks "${{ inputs.ticks }}" --scenario "${{ inputs.scenario }}" | tee sim.log
+
+      - name: Bench
+        run: |
+          set -o pipefail
+          npm run bench -- --seed "${{ inputs.seed }}" --ticks "${{ inputs.ticks }}" --scenario "${{ inputs.scenario }}" | tee bench.log
+
+      - name: Summary
+        run: |
+          set -euo pipefail
+          hash=$(sed -n 's/^stateHash: \(.*\)$/\1/p' sim.log)
+          postings=$(sed -n 's/^Проводок: \([0-9][0-9]*\), отклонено: [0-9][0-9]*$/\1/p' sim.log)
+          rejected=$(sed -n 's/^Проводок: [0-9][0-9]*, отклонено: \([0-9][0-9]*\)$/\1/p' sim.log)
+          emitted=$(sed -n 's/^Выпущено: \(.*\), сумма балансов: .*$/\1/p' sim.log)
+          total=$(sed -n 's/^Выпущено: .*, сумма балансов: \(.*\)$/\1/p' sim.log)
+          tps=$(sed -n 's/^Тиков\/с: \(.*\)$/\1/p' bench.log)
+          for value in "$hash" "$postings" "$rejected" "$emitted" "$total" "$tps"; do
+            if [ -z "$value" ]; then
+              echo 'Не удалось разобрать вывод симуляции' >&2
+              exit 1
+            fi
+          done
+          {
+            echo '### Симуляция'
+            echo ''
+            echo '| Параметр | Значение |'
+            echo '| --- | --- |'
+            echo "| seed | ${{ inputs.seed }} |"
+            echo "| ticks | ${{ inputs.ticks }} |"
+            echo "| scenario | ${{ inputs.scenario }} |"
+            echo "| stateHash | \`$hash\` |"
+            echo "| Проводок | $postings |"
+            echo "| Отклонено | $rejected |"
+            echo "| Выпущено | $emitted |"
+            echo "| Сумма балансов | $total |"
+            echo "| Тиков/с | $tps |"
+          } >> "$GITHUB_STEP_SUMMARY"

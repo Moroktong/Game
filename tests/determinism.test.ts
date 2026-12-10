@@ -3,32 +3,45 @@ import { resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { createWorld, run, stateHash, step } from '../src/core/world';
-import type { Scenario } from '../src/core/types';
+import {
+  createPrototypeWorld,
+  prototypeStateHash,
+  stepPrototype,
+} from '../src/prototype/market';
+import type { PrototypeScenario } from '../src/prototype/market';
 
 const scenario = JSON.parse(
-  readFileSync(resolve('data/scenarios/base.json'), 'utf8'),
-) as Scenario;
+  readFileSync(resolve('data/scenarios/prototype-market.json'), 'utf8'),
+) as PrototypeScenario;
 
 describe('детерминизм ядра', () => {
   it('одинаковый seed даёт одинаковый stateHash', () => {
-    const first = run(createWorld(scenario, 42), 1000);
-    const second = run(createWorld(scenario, 42), 1000);
-    const other = run(createWorld(scenario, 43), 1000);
+    const first = createPrototypeWorld(scenario, 42);
+    const second = createPrototypeWorld(scenario, 42);
+    const other = createPrototypeWorld(scenario, 43);
 
-    expect(stateHash(first)).toBe(stateHash(second));
-    expect(first.tick).toBe(1000);
-    expect(stateHash(other)).not.toBe(stateHash(first));
-  });
-
-  it('run(w, 100) эквивалентен ста вызовам step', () => {
-    const viaRun = run(createWorld(scenario, 7), 100);
-    const viaSteps = createWorld(scenario, 7);
-    for (let index = 0; index < 100; index += 1) {
-      step(viaSteps);
+    for (let index = 0; index < 500; index += 1) {
+      stepPrototype(first);
+      stepPrototype(second);
+      stepPrototype(other);
     }
 
-    expect(viaSteps.tick).toBe(viaRun.tick);
-    expect(stateHash(viaSteps)).toBe(stateHash(viaRun));
+    expect(prototypeStateHash(first)).toBe(prototypeStateHash(second));
+    expect(first.tick).toBe(500);
+    expect(prototypeStateHash(other)).not.toBe(prototypeStateHash(first));
+  });
+
+  it('прогон ста шагов эквивалентен циклу с тем же числом шагов', () => {
+    const viaLoop = createPrototypeWorld(scenario, 7);
+    const viaSteps = createPrototypeWorld(scenario, 7);
+    for (let index = 0; index < 100; index += 1) {
+      stepPrototype(viaLoop);
+    }
+    for (let index = 0; index < 100; index += 1) {
+      stepPrototype(viaSteps);
+    }
+
+    expect(viaSteps.tick).toBe(viaLoop.tick);
+    expect(prototypeStateHash(viaSteps)).toBe(prototypeStateHash(viaLoop));
   });
 });

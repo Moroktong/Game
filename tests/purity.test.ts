@@ -19,6 +19,8 @@ const FORBIDDEN: Array<{ label: string; pattern: RegExp }> = [
   { label: 'setInterval', pattern: /\bsetInterval\b/ },
   { label: 'node:fs', pattern: /from\s+['"]node:fs/ },
   { label: 'node:process', pattern: /\bprocess\s*\./ },
+  { label: 'import из prototype', pattern: /from\s+['"][^'"]*prototype/ },
+  { label: 'require prototype', pattern: /require\s*\(\s*['"][^'"]*prototype/ },
 ];
 
 function collectSourceFiles(dir: string): string[] {
@@ -52,5 +54,17 @@ describe('чистота src/core', () => {
     }
 
     expect(violations).toEqual([]);
+  });
+});
+
+describe('деньги только в книге', () => {
+  it('баланс книги меняется только внутри src/core/ledger.ts', () => {
+    const ledgerFile = join(resolve('src'), 'core', 'ledger.ts');
+    const offenders = collectSourceFiles(resolve('src')).filter((file) => {
+      if (file === ledgerFile) return false;
+      return /balances\s*\.\s*set\s*\(/.test(readFileSync(file, 'utf8'));
+    });
+
+    expect(offenders).toEqual([]);
   });
 });

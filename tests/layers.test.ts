@@ -1,5 +1,5 @@
 /**
- * Правила слоёв: импорты идут только вниз.
+ * Правила слоёв: импорты идут только внутрь своего слоя и вниз.
  *
  * Порядок снизу вверх:
  *   база      — src/core/rng.ts, hash.ts, calendar.ts, ledger.ts, types.ts
@@ -7,9 +7,13 @@
  *   прототип  — src/prototype/*
  *   верх      — src/sim/*, src/ui/*
  *
+ * Файл может импортировать файлы своего слоя и любого нижнего слоя. Импорт
+ * файла из слоя выше запрещён. Дополнительно файлы базы не импортируют
+ * core/world.ts, а sim и ui не импортируют друг друга.
+ *
  * Тест читает исходники и разбирает import/export ... from и require(...).
- * Код не чинит: нарушения либо перечислены явными исключениями с TODO,
- * либо валят тест.
+ * Сами правила вынесены в функцию checkLayerRules и проверяются ещё и на
+ * искусственном наборе импортов, чтобы тест не мог остаться пустым.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
@@ -33,19 +37,6 @@ const BASE_FILES = new Set([
   'core/calendar.ts',
   'core/ledger.ts',
   'core/types.ts',
-]);
-
-/** Явные исключения из правила «только вниз»: prototype → core и верх → core/prototype. */
-const ALLOWED_UP_EDGES = new Set(['prototype->core', 'top->core', 'top->prototype']);
-
-/**
- * TODO: текущие нарушения правила 1 — файлы одного слоя (src/ui) импортируют
- * друг друга. Код в этой задаче не чиним, исключения только фиксируют факт.
- */
-const TODO_SAME_LAYER_EXCEPTIONS = new Set([
-  'ui/main.tsx->ui/app.tsx',
-  'ui/main.tsx->ui/engine.ts',
-  'ui/app.tsx->ui/engine.ts',
 ]);
 
 const IMPORT_STATEMENT = /^\s*import\s+(?:type\s+)?[^'"]*?['"]([^'"]+)['"]/gm;
@@ -135,6 +126,42 @@ interface Edge {
   to: string;
 }
 
+type ViolationKind = 'up' | 'sim-ui' | 'base-world';
+
+interface Violation extends Edge {
+  kind: ViolationKind;
+}
+
+/**
+ * Проверяет импорты по правилам слоёв и возвращает нарушения.
+ * Импорт своего слоя и любого нижнего слоя разрешён.
+ */
+function checkLayerRules(edges: Edge[]): Violation[] {
+  const violations: Violation[] = [];
+
+  for (const edge of edges) {
+    const fromLayer = layerOf(edge.from);
+    const toLayer = layerOf(edge.to);
+    if (fromLayer === null || toLayer === null) continue;
+
+    if (LAYER_ORDER[toLayer] > LAYER_ORDER[fromLayer]) {
+      violations.push({ kind: 'up', ...edge });
+    }
+
+    const simToUi = edge.from.startsWith('sim/') && edge.to.startsWith('ui/');
+    const uiToSim = edge.from.startsWith('ui/') && edge.to.startsWith('sim/');
+    if (simToUi || uiToSim) {
+      violations.push({ kind: 'sim-ui', ...edge });
+    }
+
+    if (fromLayer === 'base' && edge.to === 'core/world.ts') {
+      violations.push({ kind: 'base-world', ...edge });
+    }
+  }
+
+  return violations;
+}
+
 function collectEdges(): Edge[] {
   const edges: Edge[] = [];
   for (const from of FILE_LAYERS.keys()) {
@@ -151,14 +178,7 @@ function collectEdges(): Edge[] {
 }
 
 const EDGES = collectEdges();
-
-function edgesInLayer(): Edge[] {
-  return EDGES.filter((edge) => {
-    const fromLayer = FILE_LAYERS.get(edge.from) as Layer;
-    const toLayer = FILE_LAYERS.get(edge.to) as Layer;
-    return LAYER_ORDER[toLayer] >= LAYER_ORDER[fromLayer];
-  });
-}
+const VIOLATIONS = checkLayerRules(EDGES);
 
 describe('слои: состав src', () => {
   it('все файлы src отнесены к известному слою', () => {
@@ -179,33 +199,45 @@ describe('слои: импорты', () => {
     expect(EDGES).toContainEqual({ from: 'ui/engine.ts', to: 'prototype/market.ts' });
   });
 
-  it('файл импортирует только слои ниже, кроме явных исключений', () => {
-    const violations = edgesInLayer().filter((edge) => {
-      const fromLayer = FILE_LAYERS.get(edge.from) as Layer;
-      const toLayer = FILE_LAYERS.get(edge.to) as Layer;
-      if (ALLOWED_UP_EDGES.has(`${fromLayer}->${toLayer}`)) return false;
-      if (TODO_SAME_LAYER_EXCEPTIONS.has(`${edge.from}->${edge.to}`)) return false;
-      return true;
+  it('нет импортов вверх, между sim и ui и из базы в world.ts', () => {
+    expect(VIOLATIONS).toEqual([]);
+  });
+
+  it('проверка не считает нарушением импорты своего и нижних слоёв', () => {
+    const allowed: Edge[] = [
+      { from: 'ui/app.tsx', to: 'ui/engine.ts' },
+      { from: 'core/ledger.ts', to: 'core/types.ts' },
+      { from: 'core/world.ts', to: 'core/rng.ts' },
+      { from: 'prototype/market.ts', to: 'core/world.ts' },
+      { from: 'sim/cli.ts', to: 'prototype/market.ts' },
+    ];
+
+    expect(checkLayerRules(allowed)).toEqual([]);
+  });
+
+  it('проверка находит нарушения в искусственном наборе импортов', () => {
+    const synthetic: Edge[] = [
+      { from: 'core/rng.ts', to: 'core/world.ts' },
+      { from: 'ui/app.tsx', to: 'sim/cli.ts' },
+      { from: 'sim/cli.ts', to: 'ui/app.tsx' },
+      { from: 'prototype/market.ts', to: 'ui/engine.ts' },
+    ];
+
+    const violations = checkLayerRules(synthetic);
+
+    expect(violations).toContainEqual({ kind: 'up', from: 'core/rng.ts', to: 'core/world.ts' });
+    expect(violations).toContainEqual({
+      kind: 'base-world',
+      from: 'core/rng.ts',
+      to: 'core/world.ts',
     });
-
-    expect(violations).toEqual([]);
-  });
-
-  it('sim и ui не импортируют друг друга', () => {
-    const violations = EDGES.filter(
-      (edge) =>
-        (edge.from.startsWith('sim/') && edge.to.startsWith('ui/')) ||
-        (edge.from.startsWith('ui/') && edge.to.startsWith('sim/')),
-    );
-
-    expect(violations).toEqual([]);
-  });
-
-  it('файлы базы не импортируют world.ts', () => {
-    const violations = EDGES.filter(
-      (edge) => FILE_LAYERS.get(edge.from) === 'base' && edge.to === 'core/world.ts',
-    );
-
-    expect(violations).toEqual([]);
+    expect(violations).toContainEqual({ kind: 'sim-ui', from: 'ui/app.tsx', to: 'sim/cli.ts' });
+    expect(violations).toContainEqual({ kind: 'sim-ui', from: 'sim/cli.ts', to: 'ui/app.tsx' });
+    expect(violations).toContainEqual({
+      kind: 'up',
+      from: 'prototype/market.ts',
+      to: 'ui/engine.ts',
+    });
+    expect(violations).toHaveLength(5);
   });
 });

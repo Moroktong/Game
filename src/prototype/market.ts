@@ -3,7 +3,7 @@
  *
  * Здесь живут рынки, корабли, торговля и формула цены. Деньги прототипа
  * ходят только через книгу проводок: у каждого рынка свой счёт, касса
- * игрока — счёт player, налоги, комиссии и содержание — счёт state.
+ * игрока — счёт player, налоги, комиссии и содержание — счёт treasury.
  *
  * Ядро (src/core) про этот файл не знает и не импортирует его.
  */
@@ -136,7 +136,7 @@ export interface PrototypeWorld extends World {
 }
 
 export const PLAYER_ACCOUNT_ID = 'player';
-export const STATE_ACCOUNT_ID = 'state';
+export const TREASURY_ACCOUNT_ID = 'treasury';
 
 /** Стартовые суммы в сотых долях кредита: 1 000 000.00 и 200 000.00 кр. */
 export const PLAYER_OPENING_BALANCE = 100_000_000;
@@ -213,7 +213,7 @@ export function createPrototypeWorld(scenario: PrototypeScenario, seed: number):
   const world: PrototypeWorld = { ...core, scenario, markets, ships };
 
   openAccount(world.ledger, { id: MINT_ACCOUNT_ID, name: 'Эмиссия', kind: 'mint' });
-  openAccount(world.ledger, { id: STATE_ACCOUNT_ID, name: 'Государство', kind: 'state' });
+  openAccount(world.ledger, { id: TREASURY_ACCOUNT_ID, name: 'Казна', kind: 'treasury' });
   openAccount(
     world.ledger,
     { id: PLAYER_ACCOUNT_ID, name: 'Касса игрока', kind: 'player' },
@@ -324,7 +324,7 @@ function stepShip(world: PrototypeWorld, ship: Ship): number {
     }
     const fee = feeOf(gross, trade.fee);
     if (fee > 0) {
-      post(world.ledger, PLAYER_ACCOUNT_ID, STATE_ACCOUNT_ID, fee, 'trade_fee');
+      post(world.ledger, PLAYER_ACCOUNT_ID, TREASURY_ACCOUNT_ID, fee, 'trade_fee');
     }
     here.stock = Math.min(here.capacity, here.stock + ship.cargo);
     here.deliveredLastTick += ship.cargo;
@@ -344,7 +344,7 @@ function stepShip(world: PrototypeWorld, ship: Ship): number {
       const fee = feeOf(goods, trade.fee);
       if (post(world.ledger, PLAYER_ACCOUNT_ID, here.id, goods, 'trade_buy')) {
         if (fee > 0) {
-          post(world.ledger, PLAYER_ACCOUNT_ID, STATE_ACCOUNT_ID, fee, 'trade_fee');
+          post(world.ledger, PLAYER_ACCOUNT_ID, TREASURY_ACCOUNT_ID, fee, 'trade_fee');
         }
         here.stock -= amount;
         ship.cargo = amount;
@@ -384,12 +384,12 @@ export function stepPrototype(world: PrototypeWorld): PrototypeWorld {
 
   const tax = Math.round(grossSales * world.scenario.taxRate);
   if (tax > 0) {
-    post(world.ledger, PLAYER_ACCOUNT_ID, STATE_ACCOUNT_ID, tax, 'tax');
+    post(world.ledger, PLAYER_ACCOUNT_ID, TREASURY_ACCOUNT_ID, tax, 'tax');
   }
 
   const upkeep = world.ships.length * toCents(world.scenario.shipUpkeep);
   if (upkeep > 0) {
-    post(world.ledger, PLAYER_ACCOUNT_ID, STATE_ACCOUNT_ID, upkeep, 'upkeep');
+    post(world.ledger, PLAYER_ACCOUNT_ID, TREASURY_ACCOUNT_ID, upkeep, 'upkeep');
   }
 
   return world;

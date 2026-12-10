@@ -27,7 +27,7 @@ export const POSTING_REASONS = [
 
 export type PostingReason = (typeof POSTING_REASONS)[number];
 
-export type AccountKind = 'mint' | 'state' | 'market' | 'player';
+export type AccountKind = 'mint' | 'treasury' | 'market' | 'player';
 
 export interface Account {
   readonly id: string;

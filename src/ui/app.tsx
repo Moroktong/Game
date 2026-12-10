@@ -81,8 +81,8 @@ export function App({ engine }: { engine: Engine }) {
           <strong class="stat__value">{money.format(state.playerCents / 100)}</strong>
         </div>
         <div class="stat">
-          <span class="stat__label">Государство</span>
-          <strong class="stat__value">{money.format(state.stateCents / 100)}</strong>
+          <span class="stat__label">Казна</span>
+          <strong class="stat__value">{money.format(state.treasuryCents / 100)}</strong>
         </div>
         <div class="stat">
           <span class="stat__label">Выпущено</span>

@@ -1,0 +1,117 @@
+name: lockfile
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  regen:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Снимок версий до перегенерации
+        run: |
+          cp package.json package.json.before
+          node -e "
+            const lock = require('./package-lock.json');
+            const lines = [];
+            for (const [path, info] of Object.entries(lock.packages || {})) {
+              if (!path) continue;
+              lines.push(path + '\t' + (info.version || ''));
+            }
+            require('fs').writeFileSync('versions.before', lines.sort().join('\n') + '\n');
+            console.log('пакетов в снимке: ' + lines.length);
+          "
+
+      - name: Перегенерация lockfile
+        run: npm install --package-lock-only
+
+      - name: Версии и package.json не изменились
+        run: |
+          node -e "
+            const lock = require('./package-lock.json');
+            const lines = [];
+            for (const [path, info] of Object.entries(lock.packages || {})) {
+              if (!path) continue;
+              lines.push(path + '\t' + (info.version || ''));
+            }
+            require('fs').writeFileSync('versions.after', lines.sort().join('\n') + '\n');
+          "
+          if ! diff -u versions.before versions.after; then
+            echo 'ОШИБКА: версии пакетов изменились при npm install --package-lock-only'
+            exit 1
+          fi
+          if ! diff -u package.json.before package.json; then
+            echo 'ОШИБКА: package.json изменился'
+            exit 1
+          fi
+          echo 'версии пакетов и package.json не изменились'
+
+      - name: Integrity у всех пакетов с resolved
+        run: |
+          node -e "
+            const lock = require('./package-lock.json');
+            const missing = [];
+            let withResolved = 0;
+            let withIntegrity = 0;
+            for (const [path, info] of Object.entries(lock.packages || {})) {
+              if (!info || !info.resolved) continue;
+              withResolved += 1;
+              if (info.integrity) { withIntegrity += 1; } else { missing.push(path); }
+            }
+            require('fs').writeFileSync('integrity.txt', String(withIntegrity));
+            require('fs').writeFileSync('packages.txt', String(Object.keys(lock.packages || {}).length - 1));
+            if (missing.length > 0) {
+              console.error('ОШИБКА: без integrity ' + missing.length + ' пакетов');
+              console.error(missing.slice(0, 20).join('\n'));
+              process.exit(1);
+            }
+            console.log('пакетов с resolved: ' + withResolved + ', все с integrity');
+          "
+
+      - name: Install, test, build
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+      - name: Ветка с результатом
+        id: branch
+        run: |
+          if git diff --quiet -- package-lock.json; then
+            echo 'lockfile не изменился, пуша не будет'
+            echo 'changed=no' >> "$GITHUB_OUTPUT"
+            echo 'branch=-' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          branch="lockfile-regen-${GITHUB_RUN_NUMBER}"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout -b "$branch"
+          git add package-lock.json
+          git commit -m "chore: перегенерация package-lock.json (прогон ${GITHUB_RUN_NUMBER})"
+          git push origin "$branch"
+          echo 'changed=yes' >> "$GITHUB_OUTPUT"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo '## lockfile'
+            echo ""
+            echo "- пакетов: $(cat packages.txt 2>/dev/null || echo '?')"
+            echo "- из них с resolved и integrity: $(cat integrity.txt 2>/dev/null || echo '?')"
+            echo "- изменения: $([ \"${{ steps.branch.outputs.changed }}\" = 'yes' ] && echo 'да' || echo 'нет')"
+            echo "- ветка: $([ -n '${{ steps.branch.outputs.branch }}' ] && echo '${{ steps.branch.outputs.branch }}' || echo '-')"
+          } >> "$GITHUB_STEP_SUMMARY"

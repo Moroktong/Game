@@ -22,7 +22,7 @@ import {
   createPrototypeWorld,
   PLAYER_ACCOUNT_ID,
   prototypeStateHash,
-  STATE_ACCOUNT_ID,
+  TREASURY_ACCOUNT_ID,
   stepPrototype,
   type PrototypeScenario,
 } from '../prototype/market';
@@ -155,7 +155,7 @@ function buildReport(args: CliArgs, simulation: Simulation, firstBrokenTick: num
   lines.push(`- Сумма всех балансов: ${credits(total)} кр (${total} сотых)`);
   lines.push(
     `- Балансы: player ${credits(accountBalance(ledger, PLAYER_ACCOUNT_ID))} кр, ` +
-      `state ${credits(accountBalance(ledger, STATE_ACCOUNT_ID))} кр, ` +
+      `treasury ${credits(accountBalance(ledger, TREASURY_ACCOUNT_ID))} кр, ` +
       `все market ${credits(marketsBalance(ledger))} кр`,
   );
   lines.push(`- Проводок: ${ledger.postings}, отклонено: ${ledger.rejectedPostings}`);

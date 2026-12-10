@@ -10,7 +10,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "build:sim": "tsc -p tsconfig.sim.json",
-    "sim": "npm run build:sim --silent && node dist-sim/sim/cli.js"
+    "sim": "npm run build:sim --silent && node dist-sim/sim/cli.js",
+    "bench": "npm run build:sim --silent && node dist-sim/sim/bench.js"
   },
   "dependencies": {
     "preact": "10.24.3"

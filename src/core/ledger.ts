@@ -27,13 +27,7 @@ export const POSTING_REASONS = [
 
 export type PostingReason = (typeof POSTING_REASONS)[number];
 
-export type AccountKind =
-  | 'mint'
-  | 'treasury'
-  /** временный член union, удаляется в коммите 6 */
-  | 'state'
-  | 'market'
-  | 'player';
+export type AccountKind = 'mint' | 'treasury' | 'market' | 'player';
 
 export interface Account {
   readonly id: string;

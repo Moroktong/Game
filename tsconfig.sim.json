@@ -12,5 +12,5 @@
     "isolatedModules": false,
     "types": ["node"]
   },
-  "include": ["src/core", "src/sim"]
+  "include": ["src/core", "src/prototype", "src/sim"]
 }

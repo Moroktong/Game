@@ -1,14 +1,31 @@
 /**
- * Headless-раннер: прогоняет мир без интерфейса и пишет отчёт в reports/.
+ * Headless-раннер: прогоняет мир без интерфейса и пишет отчёт в reports/latest.md.
  * Здесь можно трогать файловую систему и часы системы — это не ядро.
+ * Деньги отчёт читает из книги проводок, а не из отдельных счётчиков.
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import process from 'node:process';
 
 import { formatGameDate, gameDate } from '../core/calendar';
-import type { Scenario } from '../core/types';
-import { createWorld, run, stateHash, step, type World } from '../core/world';
+import {
+  balance,
+  checkInvariant,
+  MINT_ACCOUNT_ID,
+  POSTING_REASONS,
+  totalMoney,
+  type Ledger,
+} from '../core/ledger';
+import type { CoreScenario } from '../core/types';
+import { createWorld, stateHash, step, type World } from '../core/world';
+import {
+  createPrototypeWorld,
+  PLAYER_ACCOUNT_ID,
+  prototypeStateHash,
+  STATE_ACCOUNT_ID,
+  stepPrototype,
+  type PrototypeScenario,
+} from '../prototype/market';
 
 interface CliArgs {
   seed: number;
@@ -16,16 +33,15 @@ interface CliArgs {
   scenario: string;
 }
 
-interface Sample {
-  tick: number;
-  date: string;
-  credits: number;
-  avgPriceIndex: number;
-  trades: number;
-  hash: string;
-}
-
 const DEFAULTS: CliArgs = { seed: 1, ticks: 1000, scenario: 'base' };
+
+const REPORT_PATH = resolve('reports', 'latest.md');
+
+interface Simulation {
+  world: World;
+  step(): void;
+  hash(): string;
+}
 
 function parseArgs(argv: string[]): CliArgs {
   const args: CliArgs = { ...DEFAULTS };
@@ -67,136 +83,126 @@ function parseArgs(argv: string[]): CliArgs {
   return args;
 }
 
-function loadScenario(name: string): Scenario {
+function loadScenario(name: string): unknown {
   const path = resolve('data/scenarios', `${name}.json`);
   const raw = readFileSync(path, 'utf8');
-  return JSON.parse(raw) as Scenario;
+  return JSON.parse(raw) as unknown;
 }
 
-function avgPriceIndex(world: World): number {
-  const sum = world.markets.reduce((acc, market) => acc + market.price / market.basePrice, 0);
-  return sum / world.markets.length;
+function isPrototypeScenario(value: unknown): value is PrototypeScenario {
+  if (typeof value !== 'object' || value === null) return false;
+  return Array.isArray((value as { markets?: unknown }).markets);
 }
 
-function money(value: number): string {
-  return value.toLocaleString('ru-RU', { maximumFractionDigits: 0 });
+function createSimulation(scenario: unknown, seed: number): Simulation {
+  if (isPrototypeScenario(scenario)) {
+    const world = createPrototypeWorld(scenario, seed);
+    return {
+      world,
+      step: () => {
+        stepPrototype(world);
+      },
+      hash: () => prototypeStateHash(world),
+    };
+  }
+
+  const world = createWorld(scenario as CoreScenario, seed);
+  return {
+    world,
+    step: () => {
+      step(world);
+    },
+    hash: () => stateHash(world),
+  };
 }
 
-function num(value: number, digits = 2): string {
-  return value.toLocaleString('ru-RU', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+/** Баланс счёта в сотых; счёта может не быть (например, в сценарии без счетов). */
+function accountBalance(ledger: Ledger, id: string): number {
+  return ledger.accounts.has(id) ? balance(ledger, id) : 0;
 }
 
-function buildReport(world: World, args: CliArgs, samples: Sample[], elapsedMs: number): string {
-  const scenario = world.scenario;
+function marketsBalance(ledger: Ledger): number {
+  let sum = 0;
+  for (const account of ledger.accounts.values()) {
+    if (account.kind === 'market') sum += balance(ledger, account.id);
+  }
+  return sum;
+}
+
+/** Сотые доли кредита -> "1 234.56". */
+function credits(cents: number): string {
+  return (cents / 100).toLocaleString('ru-RU', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+function buildReport(args: CliArgs, simulation: Simulation, firstBrokenTick: number | null): string {
+  const world = simulation.world;
+  const ledger = world.ledger;
   const date = formatGameDate(gameDate(world.startEpochDay, world.tick, world.hoursPerDay));
-  const days = Math.floor(world.tick / world.hoursPerDay);
+  const emitted = 0 - accountBalance(ledger, MINT_ACCOUNT_ID);
+  const total = totalMoney(ledger);
+
   const lines: string[] = [];
-
-  lines.push(`# Отчёт симуляции: ${scenario.name}`);
+  lines.push(`# Отчёт симуляции: ${world.scenario.name}`);
   lines.push('');
-  lines.push(`- Сценарий: \`${scenario.id}\``);
-  lines.push(`- Seed: \`${args.seed}\``);
-  lines.push(`- Тиков (игровых часов): \`${args.ticks}\` (${days} игровых суток)`);
-  lines.push(`- Время расчёта: ${elapsedMs.toFixed(0)} мс`);
-  lines.push(`- Состояние: ${date}, тик ${world.tick}`);
-  lines.push(`- stateHash: \`${stateHash(world)}\``);
+  lines.push(
+    `- Сценарий \`${world.scenario.id}\`, seed \`${args.seed}\`, тиков \`${args.ticks}\`; ` +
+      `состояние: ${date}, тик ${world.tick}`,
+  );
+  lines.push(`- Выпущено денег: ${credits(emitted)} кр (${emitted} сотых)`);
+  lines.push(`- Сумма всех балансов: ${credits(total)} кр (${total} сотых)`);
+  lines.push(
+    `- Балансы: player ${credits(accountBalance(ledger, PLAYER_ACCOUNT_ID))} кр, ` +
+      `state ${credits(accountBalance(ledger, STATE_ACCOUNT_ID))} кр, ` +
+      `все market ${credits(marketsBalance(ledger))} кр`,
+  );
+  lines.push(`- Проводок: ${ledger.postings}, отклонено: ${ledger.rejectedPostings}`);
   lines.push('');
-
-  lines.push('## Итоги');
-  lines.push('');
-  lines.push('| Показатель | Значение |');
+  lines.push('| Причина | Проводок |');
   lines.push('| --- | ---: |');
-  lines.push(`| Кредиты игрока | ${money(world.credits)} |`);
-  lines.push(`| Доход (накопленный) | ${money(world.ledger.revenue)} |`);
-  lines.push(`| Содержание кораблей | ${money(world.ledger.upkeep)} |`);
-  lines.push(`| Сделок кораблей | ${world.ledger.trades} |`);
-  lines.push(`| Индекс цен (среднее price/base) | ${num(avgPriceIndex(world))} |`);
-  lines.push('');
-
-  lines.push('## Рынки');
-  lines.push('');
-  lines.push('| Рынок | Ресурс | Цена | База | Запас | Ёмкость | Продано | Дефицит |');
-  lines.push('| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |');
-  for (const market of world.markets) {
-    lines.push(
-      `| ${market.name} | ${market.resource} | ${num(market.price)} | ${num(market.basePrice)} | ` +
-        `${money(market.stock)} | ${money(market.capacity)} | ${money(market.totalSold)} | ${money(market.totalUnmet)} |`,
-    );
+  for (const reason of POSTING_REASONS) {
+    lines.push(`| ${reason} | ${ledger.byReason[reason]} |`);
   }
   lines.push('');
-
-  lines.push('## Корабли');
-  lines.push('');
-  lines.push('| Корабль | Ресурс | Режим | Груз | Кредиты | Прибыль | Сделок |');
-  lines.push('| --- | --- | --- | ---: | ---: | ---: | ---: |');
-  for (const ship of world.ships) {
-    const mode = ship.mode === 'travel' ? `в пути (${ship.eta} ч)` : 'в порту';
-    lines.push(
-      `| ${ship.name} | ${ship.resource} | ${mode} | ${money(ship.cargo)}/${money(ship.capacity)} | ` +
-        `${money(ship.credits)} | ${money(ship.profit)} | ${ship.trades} |`,
-    );
-  }
-  lines.push('');
-
-  lines.push('## Динамика');
-  lines.push('');
-  lines.push('| Тик | Дата | Кредиты | Индекс цен | Сделок | stateHash |');
-  lines.push('| ---: | --- | ---: | ---: | ---: | --- |');
-  for (const sample of samples) {
-    lines.push(
-      `| ${sample.tick} | ${sample.date} | ${money(sample.credits)} | ${num(sample.avgPriceIndex)} | ` +
-        `${sample.trades} | \`${sample.hash}\` |`,
-    );
-  }
-  lines.push('');
-
-  return `${lines.join('\n')}`;
+  lines.push(`- Нарушение инварианта: ${firstBrokenTick === null ? 'нет' : `тик ${firstBrokenTick}`}`);
+  return `${lines.join('\n')}\n`;
 }
 
 function main(): void {
   const args = parseArgs(process.argv.slice(2));
   const scenario = loadScenario(args.scenario);
-  const world = createWorld(scenario, args.seed);
+  const simulation = createSimulation(scenario, args.seed);
+  const world = simulation.world;
 
-  const samplingStep = Math.max(1, Math.ceil(args.ticks / 10));
-  const samples: Sample[] = [];
-
-  const snapshot = (): void => {
-    samples.push({
-      tick: world.tick,
-      date: formatGameDate(gameDate(world.startEpochDay, world.tick, world.hoursPerDay)),
-      credits: world.credits,
-      avgPriceIndex: avgPriceIndex(world),
-      trades: world.ledger.trades,
-      hash: stateHash(world),
-    });
-  };
-
-  const startedAt = Date.now();
-  snapshot();
-  for (let index = 1; index <= args.ticks; index += 1) {
-    step(world);
-    if (index % samplingStep === 0 || index === args.ticks) {
-      snapshot();
+  let firstBrokenTick: number | null = null;
+  for (let index = 0; index < args.ticks; index += 1) {
+    simulation.step();
+    if (!checkInvariant(world.ledger)) {
+      firstBrokenTick = world.tick;
+      break;
     }
   }
-  const elapsedMs = Date.now() - startedAt;
 
-  const report = buildReport(world, args, samples, elapsedMs);
-  const reportPath = resolve('reports', `sim-${scenario.id}-seed${args.seed}-${args.ticks}.md`);
+  const report = buildReport(args, simulation, firstBrokenTick);
   mkdirSync(resolve('reports'), { recursive: true });
-  writeFileSync(reportPath, report, 'utf8');
+  writeFileSync(REPORT_PATH, report, 'utf8');
 
-  const finalDate = formatGameDate(gameDate(world.startEpochDay, world.tick, world.hoursPerDay));
-  console.log(`Сценарий: ${scenario.id}, seed ${args.seed}, тиков ${args.ticks}`);
-  console.log(`Дата: ${finalDate}, кредиты: ${money(world.credits)}`);
-  console.log(`stateHash: ${stateHash(world)}`);
-  console.log(`Расчёт: ${elapsedMs.toFixed(0)} мс`);
-  console.log(`Отчёт: ${reportPath}`);
+  const ledger = world.ledger;
+  const date = formatGameDate(gameDate(world.startEpochDay, world.tick, world.hoursPerDay));
+  const emitted = 0 - accountBalance(ledger, MINT_ACCOUNT_ID);
+  console.log(`Сценарий: ${world.scenario.id}, seed ${args.seed}, тиков ${args.ticks}`);
+  console.log(`Состояние: ${date}, тик ${world.tick}`);
+  console.log(`Выпущено: ${credits(emitted)} кр, сумма балансов: ${credits(totalMoney(ledger))} кр`);
+  console.log(`Проводок: ${ledger.postings}, отклонено: ${ledger.rejectedPostings}`);
+  console.log(`stateHash: ${simulation.hash()}`);
+  console.log(`Инвариант: ${firstBrokenTick === null ? 'ok' : `нарушен на тике ${firstBrokenTick}`}`);
+  console.log(`Отчёт: ${REPORT_PATH}`);
 
-  // run() и stateHash проверяются тестами, здесь дополнительно фиксируем эквивалентность.
-  const control = run(createWorld(scenario, args.seed), args.ticks);
-  console.log(`Контроль (run): stateHash ${stateHash(control)}`);
+  if (firstBrokenTick !== null) {
+    process.exitCode = 1;
+  }
 }
 
 try {

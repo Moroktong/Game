@@ -1,0 +1,43 @@
+{
+  "id": "base",
+  "name": "Базовая экономика",
+  "startEpochDay": 83966,
+  "hoursPerDay": 24,
+  "startCredits": 10000,
+  "taxRate": 0.06,
+  "shipUpkeep": 12,
+  "market": {
+    "adaptation": 0.25,
+    "maxPriceChange": 0.08,
+    "volatility": 0.03,
+    "minPriceFactor": 0.2,
+    "maxPriceFactor": 5
+  },
+  "trade": {
+    "fee": 0.01,
+    "buyDiscount": 0.05,
+    "sellPremium": 0.05
+  },
+  "resources": [
+    { "id": "ore", "name": "Руда", "basePrice": 12, "elasticity": 1.0 },
+    { "id": "ice", "name": "Лёд", "basePrice": 8, "elasticity": 0.8 },
+    { "id": "food", "name": "Продовольствие", "basePrice": 15, "elasticity": 1.2 },
+    { "id": "fuel", "name": "Топливо", "basePrice": 22, "elasticity": 1.1 }
+  ],
+  "markets": [
+    { "id": "sol-ore", "name": "Сол · Руда", "resource": "ore", "stock": 1700, "capacity": 2600, "production": 75, "consumption": 60 },
+    { "id": "vega-ore", "name": "Вега · Руда", "resource": "ore", "stock": 250, "capacity": 1800, "production": 42, "consumption": 58 },
+    { "id": "sol-ice", "name": "Сол · Лёд", "resource": "ice", "stock": 500, "capacity": 1600, "production": 28, "consumption": 44 },
+    { "id": "vega-ice", "name": "Вега · Лёд", "resource": "ice", "stock": 1350, "capacity": 2000, "production": 60, "consumption": 44 },
+    { "id": "sol-food", "name": "Сол · Продовольствие", "resource": "food", "stock": 300, "capacity": 1500, "production": 40, "consumption": 55 },
+    { "id": "vega-food", "name": "Вега · Продовольствие", "resource": "food", "stock": 1300, "capacity": 1800, "production": 68, "consumption": 52 },
+    { "id": "sol-fuel", "name": "Сол · Топливо", "resource": "fuel", "stock": 1500, "capacity": 2200, "production": 58, "consumption": 44 },
+    { "id": "vega-fuel", "name": "Вега · Топливо", "resource": "fuel", "stock": 420, "capacity": 1400, "production": 30, "consumption": 45 }
+  ],
+  "ships": [
+    { "id": "hauler-ore", "name": "Рудовоз", "resource": "ore", "capacity": 160, "credits": 3000, "travelHours": 4 },
+    { "id": "hauler-food", "name": "Хлебовоз", "resource": "food", "capacity": 140, "credits": 3000, "travelHours": 5 },
+    { "id": "hauler-fuel", "name": "Танкер", "resource": "fuel", "capacity": 120, "credits": 3000, "travelHours": 6 },
+    { "id": "hauler-ice", "name": "Ледовоз", "resource": "ice", "capacity": 150, "credits": 3000, "travelHours": 4 }
+  ]
+}

@@ -202,15 +202,22 @@ describe('слои: состав src', () => {
 
     const layers = [...FILE_LAYERS.values()];
     expect(layers.filter((layer) => layer === 'base')).toHaveLength(BASE_FILES.size);
-    // Модулей слоя core ровно три: world, enterprise, energy. Число записано
-    // явно, чтобы регистрация нового файла ядра была осознанным шагом;
-    // незарегистрированный файл ловит проверка UNCLASSIFIED выше.
-    expect(layers.filter((layer) => layer === 'core')).toHaveLength(3);
-    expect(FILE_LAYERS.has('core/world.ts')).toBe(true);
-    expect(FILE_LAYERS.has('core/enterprise.ts')).toBe(true);
-    expect(FILE_LAYERS.has('core/energy.ts')).toBe(true);
+    expect(FILE_LAYERS.get('core/world.ts')).toBe('core');
+    expect(FILE_LAYERS.get('core/enterprise.ts')).toBe('core');
+    expect(FILE_LAYERS.get('core/energy.ts')).toBe('core');
     expect(layers.filter((layer) => layer === 'prototype').length).toBeGreaterThan(0);
     expect(layers.filter((layer) => layer === 'top').length).toBeGreaterThan(0);
+  });
+
+  it('в src/core нет файлов вне базы и слоя ядра', () => {
+    // Проверка идёт по каталогу, а не по layerOf: забытый в src/core файл
+    // виден сразу. Новые файлы ядра заранее в CORE_FILES, поэтому их
+    // появление эту проверку не ломает.
+    const stray = FILES.map(toSrcPath).filter(
+      (path) => path.startsWith('core/') && !BASE_FILES.has(path) && !CORE_FILES.has(path),
+    );
+
+    expect(stray).toEqual([]);
   });
 });
 

@@ -23,6 +23,9 @@ export const POSTING_REASONS = [
   'trade_fee',
   'tax',
   'upkeep',
+  'market_pay',
+  'contract_pay',
+  'energy_pay',
 ] as const;
 
 export type PostingReason = (typeof POSTING_REASONS)[number];

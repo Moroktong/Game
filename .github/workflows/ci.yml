@@ -2,7 +2,13 @@ name: ci
 
 on:
   push:
+    branches:
+      - main
+      - 'sandbox-*'
   pull_request:
+    branches:
+      - main
+      - 'sandbox-*'
   workflow_dispatch:
 
 permissions:

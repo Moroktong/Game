@@ -100,13 +100,19 @@ export function createEnterprise(config: EnterpriseConfig): Enterprise {
       throw new Error(`enterprise: модуль "${module.id}" объявлен у "${config.id}" дважды`);
     }
     seen.add(module.id);
+    const moduleId: string = module.id;
 
     if (module.kind === 'production') {
-      checkGoods(module.id, module.inputs);
-      checkGoods(module.id, module.outputs);
-      checkPower(module.id, module.powerPerTick);
+      checkGoods(moduleId, module.inputs);
+      checkGoods(moduleId, module.outputs);
+      checkPower(moduleId, module.powerPerTick);
+    } else if (module.kind === 'storage') {
+      checkGoods(moduleId, module.limits);
     } else {
-      checkGoods(module.id, module.limits);
+      // Сюда попадает только значение вида из неститипизированных данных:
+      // в TS эта ветка недостижима.
+      const unknownKind = (module as { kind: unknown }).kind;
+      throw new Error(`enterprise: у модуля "${moduleId}" неизвестный вид: ${String(unknownKind)}`);
     }
   }
 

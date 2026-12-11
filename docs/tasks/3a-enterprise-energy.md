@@ -39,7 +39,10 @@ docs/PROCESS.md, src/core/ledger.ts, src/core/rng.ts, src/core/types.ts, tests/l
    записей, `stateHash e330a76c`, бенчмарк без регресса; `npm audit fix --force` не
    запускать).
 
-Допустимые файлы (ровно эти):
+Не трогай: src/prototype/*, src/sim/*, src/ui/*, package.json, package-lock.json, .github/*,
+остальные файлы. Не добавляй сущностей, не названных в ТЗ.
+
+## Допустимые файлы
 
 docs/tasks/3a-enterprise-energy.md
 docs/queue.md
@@ -49,9 +52,6 @@ src/core/enterprise.ts
 src/core/energy.ts
 tests/enterprise.test.ts
 tests/layers.test.ts
-
-Не трогай: src/prototype/*, src/sim/*, src/ui/*, package.json, package-lock.json, .github/*,
-остальные файлы. Не добавляй сущностей, не названных в ТЗ.
 
 ## Приёмка
 

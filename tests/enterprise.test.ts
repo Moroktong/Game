@@ -19,13 +19,13 @@ function reactor(id: string, power: number) {
   return { kind: 'reactor' as const, id, power };
 }
 
-/** Цех: 2 руды + 1 льда -> 1 металл, мощность цеха задаётся снаружи. */
-function workshop(id: string, powerPerTick: number) {
+/** Цех: 2 руды + 1 льда -> 1 выход, мощность цеха задаётся снаружи. */
+function workshop(id: string, powerPerTick: number, output = 'metal') {
   return {
     kind: 'production' as const,
     id,
     inputs: { ore: 2, ice: 1 },
-    outputs: { metal: 1 },
+    outputs: { [output]: 1 },
     powerPerTick,
   };
 }
@@ -80,23 +80,27 @@ describe('нехватка мощности', () => {
       id: 'yard',
       accountId: 'acct-yard',
       stock: { ore: 20, ice: 20 },
-      modules: [workshop('shop-b', 4), workshop('shop-a', 4)],
+      // Выходы разные, чтобы порядок раздачи было видно по складу.
+      modules: [workshop('shop-b', 4, 'parts'), workshop('shop-a', 4, 'metal')],
     });
 
     stepEnterprise(enterprise, [solar('sun', 4)]);
 
-    // Мощности хватило только на shop-a: 2 руды и 1 лёд ушли, металл один.
+    // Мощности хватило только на shop-a: 2 руды и 1 лёд ушли, металл один,
+    // деталей нет.
     expect(stockOf(enterprise, 'ore')).toBe(18);
     expect(stockOf(enterprise, 'ice')).toBe(19);
     expect(stockOf(enterprise, 'metal')).toBe(1);
+    expect(stockOf(enterprise, 'parts')).toBe(0);
   });
 
   it('заявка, которая не помещается целиком, и следующие за ней стоят', () => {
+    // Заявки поданы не по порядку: раздача обязана идти по возрастанию id.
     const granted = grantPower(
       [
-        { id: 'a', power: 3 },
         { id: 'b', power: 5 },
         { id: 'c', power: 1 },
+        { id: 'a', power: 3 },
       ],
       4,
     );
@@ -210,9 +214,9 @@ describe('детерминизм', () => {
         accountId: 'acct-yard',
         stock: { ore: 50, ice: 50, fuel: 20 },
         modules: [
-          workshop('shop-b', 5),
-          workshop('shop-a', 5),
-          { kind: 'storage', id: 'depot', limits: { metal: 100 } },
+          workshop('shop-b', 5, 'parts'),
+          workshop('shop-a', 5, 'metal'),
+          { kind: 'storage', id: 'depot', limits: { metal: 100, parts: 100 } },
         ],
       });
       return runTicks(enterprise, [reactor('r1', 5), solar('sun', 5)], 20);
@@ -224,7 +228,8 @@ describe('детерминизм', () => {
     expect(first.stock).toEqual(second.stock);
     // Оба цеха работают, пока есть руда: 50 руды / 4 за тик = 12 полных тиков,
     // тринадцатый тик успевает только shop-a.
-    expect(stockOf(first, 'metal')).toBe(25);
+    expect(stockOf(first, 'metal')).toBe(13);
+    expect(stockOf(first, 'parts')).toBe(12);
     expect(stockOf(first, 'ore')).toBe(0);
     expect(stockOf(first, 'fuel')).toBe(0);
   });

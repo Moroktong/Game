@@ -206,6 +206,17 @@ describe('реактор и солнечный источник', () => {
   });
 });
 
+describe('проверки описания', () => {
+  it('модуль неизвестного вида отвергается доменной ошибкой', () => {
+    // Вид приходит из данных, а не из типов: проверка должна ловить опечатку,
+    // а не падать на TypeError внутри ветки storage.
+    const broken = { kind: 'refinery', id: 'shop-a', limits: {} } as never;
+    expect(() =>
+      createEnterprise({ id: 'yard', accountId: 'acct-yard', modules: [broken] }),
+    ).toThrow(/неизвестный вид: refinery/);
+  });
+});
+
 describe('детерминизм', () => {
   it('два одинаковых прогона дают одинаковый склад', () => {
     const build = () => {

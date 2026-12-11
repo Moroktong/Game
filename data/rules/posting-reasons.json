@@ -4,5 +4,8 @@
   { "id": "trade_sell", "description": "Корабль продаёт товар рынку" },
   { "id": "trade_fee", "description": "Комиссия торговли" },
   { "id": "tax", "description": "Налог" },
-  { "id": "upkeep", "description": "Содержание флота" }
+  { "id": "upkeep", "description": "Содержание флота" },
+  { "id": "market_pay", "description": "Оплата сделки на рынке" },
+  { "id": "contract_pay", "description": "Платёж по контракту" },
+  { "id": "energy_pay", "description": "Оплата энергии" }
 ]

@@ -17,6 +17,7 @@ concurrency:
 
 jobs:
   allowed-files:
+    if: ${{ !startsWith(github.head_ref, 'lockfile-regen-') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

@@ -6,6 +6,9 @@ name: allowed-files
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
+    branches:
+      - main
+      - 'sandbox-*'
 
 permissions:
   contents: read

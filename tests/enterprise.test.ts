@@ -108,6 +108,33 @@ describe('нехватка мощности', () => {
     expect(granted).toEqual(['a']);
   });
 
+  it('мощность достаётся модулю без входов и следующему не переходит', () => {
+    // shop-a забирает всю мощность, но руды ему не хватает. Мощность
+    // пропадает: shop-b с исправными входами простаивает.
+    const enterprise = createEnterprise({
+      id: 'yard',
+      accountId: 'acct-yard',
+      stock: { ore: 2, ice: 20 },
+      modules: [
+        {
+          kind: 'production',
+          id: 'shop-a',
+          inputs: { ore: 5 },
+          outputs: { metal: 1 },
+          powerPerTick: 4,
+        },
+        workshop('shop-b', 4, 'parts'),
+      ],
+    });
+
+    stepEnterprise(enterprise, [solar('sun', 4)]);
+
+    expect(stockOf(enterprise, 'ore')).toBe(2);
+    expect(stockOf(enterprise, 'ice')).toBe(20);
+    expect(stockOf(enterprise, 'metal')).toBe(0);
+    expect(stockOf(enterprise, 'parts')).toBe(0);
+  });
+
   it('мощности нет — не работает ни один модуль', () => {
     const enterprise = createEnterprise({
       id: 'yard',
@@ -158,6 +185,19 @@ describe('лимит склада', () => {
     expect(storageLimit(enterprise, 'ore')).toBe(Number.POSITIVE_INFINITY);
     expect(storageLimit(enterprise, 'metal')).toBe(5);
   });
+
+  it('лимиты нескольких складов по одному товару складываются', () => {
+    const enterprise = createEnterprise({
+      id: 'yard',
+      accountId: 'acct-yard',
+      modules: [
+        { kind: 'storage', id: 'depot-a', limits: { metal: 5 } },
+        { kind: 'storage', id: 'depot-b', limits: { metal: 7 } },
+      ],
+    });
+
+    expect(storageLimit(enterprise, 'metal')).toBe(12);
+  });
 });
 
 describe('реактор и солнечный источник', () => {
@@ -188,6 +228,15 @@ describe('реактор и солнечный источник', () => {
     expect(stock.fuel).toBe(0);
   });
 
+  it('топливо достаётся реакторам по возрастанию id', () => {
+    // Топлива хватает одному реактору: работает тот, у кого меньше id.
+    const stock = { fuel: 1 };
+    const draw = drawPower(stock, [reactor('r2', 5), reactor('r1', 3), solar('sun', 1)]);
+
+    expect(draw).toEqual({ power: 4, fuelUsed: 1 });
+    expect(stock.fuel).toBe(0);
+  });
+
   it('предприятие без топлива стоит, с топливом работает', () => {
     const enterprise = createEnterprise({
       id: 'yard',
@@ -214,6 +263,25 @@ describe('проверки описания', () => {
     expect(() =>
       createEnterprise({ id: 'yard', accountId: 'acct-yard', modules: [broken] }),
     ).toThrow(/неизвестный вид: refinery/);
+  });
+
+  it('модуль с повторным id отвергается', () => {
+    expect(() =>
+      createEnterprise({
+        id: 'yard',
+        accountId: 'acct-yard',
+        modules: [workshop('shop', 1, 'metal'), workshop('shop', 1, 'parts')],
+      }),
+    ).toThrow(/объявлен у "yard" дважды/);
+  });
+
+  it('дробное и отрицательное количество отвергается', () => {
+    expect(() =>
+      createEnterprise({ id: 'yard', accountId: 'acct-yard', stock: { ore: 1.5 } }),
+    ).toThrow(/не целое неотрицательное количество/);
+    expect(() =>
+      createEnterprise({ id: 'yard', accountId: 'acct-yard', stock: { ore: -1 } }),
+    ).toThrow(/не целое неотрицательное количество/);
   });
 });
 

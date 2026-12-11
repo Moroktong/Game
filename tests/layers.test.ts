@@ -202,9 +202,10 @@ describe('слои: состав src', () => {
 
     const layers = [...FILE_LAYERS.values()];
     expect(layers.filter((layer) => layer === 'base')).toHaveLength(BASE_FILES.size);
-    expect(layers.filter((layer) => layer === 'core')).toHaveLength(
-      [...CORE_FILES].filter((path) => FILE_LAYERS.has(path)).length,
-    );
+    // Модулей слоя core ровно три: world, enterprise, energy. Число записано
+    // явно, чтобы регистрация нового файла ядра была осознанным шагом;
+    // незарегистрированный файл ловит проверка UNCLASSIFIED выше.
+    expect(layers.filter((layer) => layer === 'core')).toHaveLength(3);
     expect(FILE_LAYERS.has('core/world.ts')).toBe(true);
     expect(FILE_LAYERS.has('core/enterprise.ts')).toBe(true);
     expect(FILE_LAYERS.has('core/energy.ts')).toBe(true);

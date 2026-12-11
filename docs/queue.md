@@ -16,6 +16,6 @@
 | 2a | `docs/tasks/2a-stage2-core-description.md` | описание ядра этапа 2 в `docs/mechanics/stage2-core.md` | текущая |
 | 3a | `docs/tasks/3a-enterprise-energy.md` | ядро этапа 2: предприятие (`enterprise.ts`) и энергия (`energy.ts`) | текущая |
 | 3z | — | причины проводок для рынка, контракта и энергии; PR мержит человек (`data/rules/*`) | нужно ТЗ |
-| — | — | обновить vite и vitest вместе: отложено до слияния ядра | приёмка: `npm test`, `npm run build`, `npm audit` без записей, stateHash e330a76c, бенчмарк без регресса; `npm audit fix --force` не запускать |
+| vite+vitest | — | обновить vite и vitest вместе: отложено до слияния ядра; приёмка: `npm test`, `npm run build`, `npm audit` без записей, stateHash e330a76c, бенчмарк без регресса; `npm audit fix --force` не запускать | отложено |
 
 Состав меняет архитектор коммитом. Строки со статусом «нужно ТЗ» автоматика не трогает.

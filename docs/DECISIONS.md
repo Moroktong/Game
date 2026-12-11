@@ -176,10 +176,9 @@ Node и хуже переносится; `tsx` — ещё один пакет в
 **Почему.** Lockfile сгенерирован в песочнице без доступа к зеркалам пакетов, а CI (`npm ci`)
 на нём уже зелёный. Перегенерация — отдельный ручной прогон.
 
-**Состояние.** `lockfile.yml` есть, но ни разу не запускался: единственный триггер
+**Состояние.** `lockfile.yml` существует, но ни разу не запускался: единственный триггер
 `workflow_dispatch`. Он создаёт ветку `lockfile-regen-N` (`N` = `run_number`) и пушит туда один
-`package-lock.json` без PR. `package-lock.json` в `main` всё ещё без `integrity`: пакетов 97,
-с `resolved` и `integrity` — 0.
+`package-lock.json` без PR. `package-lock.json` в `main` всё ещё без `integrity`.
 
 **TODO.** Прогнать `lockfile.yml` вручную, забрать ветку `lockfile-regen-N` в PR.
 

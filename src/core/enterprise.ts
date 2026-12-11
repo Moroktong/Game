@@ -76,6 +76,14 @@ function checkGoods(owner: string, goods: Readonly<Stock>): void {
   }
 }
 
+function checkPower(owner: string, value: number): void {
+  if (!Number.isInteger(value) || value < 0) {
+    throw new Error(
+      `enterprise: "${owner}" задаёт потребность в мощности не целым неотрицательным числом: ${value}`,
+    );
+  }
+}
+
 /** Предприятие из описания: проверяет количества и уникальность id модулей. */
 export function createEnterprise(config: EnterpriseConfig): Enterprise {
   const initial = config.stock ?? {};
@@ -96,7 +104,7 @@ export function createEnterprise(config: EnterpriseConfig): Enterprise {
     if (module.kind === 'production') {
       checkGoods(module.id, module.inputs);
       checkGoods(module.id, module.outputs);
-      checkQuantity(module.id, 'powerPerTick', module.powerPerTick);
+      checkPower(module.id, module.powerPerTick);
     } else {
       checkGoods(module.id, module.limits);
     }

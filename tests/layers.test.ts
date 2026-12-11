@@ -3,7 +3,8 @@
  *
  * Порядок снизу вверх:
  *   база      — src/core/rng.ts, hash.ts, calendar.ts, ledger.ts, types.ts
- *   ядро      — src/core/world.ts
+ *   ядро      — src/core/world.ts, enterprise.ts, energy.ts, market.ts,
+ *               contracts.ts, report.ts, stage2.ts
  *   прототип  — src/prototype/*
  *   верх      — src/sim/*, src/ui/*
  *
@@ -39,6 +40,21 @@ const BASE_FILES = new Set([
   'core/types.ts',
 ]);
 
+/**
+ * Слой ядра. enterprise.ts и energy.ts — задача 3a, остальные четыре —
+ * будущие механики этапа 2, зарегистрированы заранее, чтобы их появление
+ * не требовало правки теста.
+ */
+const CORE_FILES = new Set([
+  'core/world.ts',
+  'core/enterprise.ts',
+  'core/energy.ts',
+  'core/market.ts',
+  'core/contracts.ts',
+  'core/report.ts',
+  'core/stage2.ts',
+]);
+
 const IMPORT_STATEMENT = /^\s*import\s+(?:type\s+)?[^'"]*?['"]([^'"]+)['"]/gm;
 const EXPORT_FROM = /^\s*export\s+(?:type\s+)?(?:\*|\{[^}]*\})\s*from\s*['"]([^'"]+)['"]/gm;
 const REQUIRE_CALL = /\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
@@ -64,7 +80,7 @@ function toSrcPath(file: string): string {
 
 function layerOf(pathInSrc: string): Layer | null {
   if (BASE_FILES.has(pathInSrc)) return 'base';
-  if (pathInSrc === 'core/world.ts') return 'core';
+  if (CORE_FILES.has(pathInSrc)) return 'core';
   if (pathInSrc.startsWith('prototype/')) return 'prototype';
   if (pathInSrc.startsWith('sim/') || pathInSrc.startsWith('ui/')) return 'top';
   return null;
@@ -186,7 +202,12 @@ describe('слои: состав src', () => {
 
     const layers = [...FILE_LAYERS.values()];
     expect(layers.filter((layer) => layer === 'base')).toHaveLength(BASE_FILES.size);
-    expect(layers.filter((layer) => layer === 'core')).toHaveLength(1);
+    expect(layers.filter((layer) => layer === 'core')).toHaveLength(
+      [...CORE_FILES].filter((path) => FILE_LAYERS.has(path)).length,
+    );
+    expect(FILE_LAYERS.has('core/world.ts')).toBe(true);
+    expect(FILE_LAYERS.has('core/enterprise.ts')).toBe(true);
+    expect(FILE_LAYERS.has('core/energy.ts')).toBe(true);
     expect(layers.filter((layer) => layer === 'prototype').length).toBeGreaterThan(0);
     expect(layers.filter((layer) => layer === 'top').length).toBeGreaterThan(0);
   });
@@ -197,6 +218,7 @@ describe('слои: импорты', () => {
     expect(EDGES.length).toBeGreaterThan(0);
     expect(EDGES).toContainEqual({ from: 'prototype/market.ts', to: 'core/world.ts' });
     expect(EDGES).toContainEqual({ from: 'ui/engine.ts', to: 'prototype/market.ts' });
+    expect(EDGES).toContainEqual({ from: 'core/enterprise.ts', to: 'core/energy.ts' });
   });
 
   it('нет импортов вверх, между sim и ui и из базы в world.ts', () => {

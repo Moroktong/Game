@@ -1,38 +1,35 @@
-# Состояние проекта
+# STATE — Этап 2
 
-Дата: 2026-12-12
+## Текущая фаза
+**Подготовка базы** — PR с решениями архитектора и ТЗ в sandbox-1.
 
-## Этап
-Этап 2 (ядро): задачи 3b (рынок), 3c (контракты), 3d (отчёт) в работе параллельно.
+## Готово
+- [x] Решения архитектора (8 пунктов) в stage2-core.md
+- [x] ROADMAP.md, QUESTIONS.md, BLOCKERS.md, journal.md, STATE.md
+- [x] queue.md обновлён
+- [x] ТЗ: 3p-layers.md, 3b-market.md, 3c-contracts.md, 3d-enterprise-report.md, 3h-action-entry.md
 
-## Ориентиры (prototype-market, seed 42, 10000 тиков)
-- stateHash: e330a76c
-- тики/с (Actions): ~605914
-- проводок: 11505
-- отклонено: 36004
-- выпущено: 260000000 сотых (2 600 000.00 кр)
-- сумма балансов: 0
+## В работе
+- [ ] PR #16 → sandbox-1 (architect decisions + ТЗ)
+- [ ] PR #17 → sandbox-1 (3p: layers.test.ts)
 
-## Открытые PR и ветки
-- PR #11 (01g1) — смержен в main
-- PR #12 (2a) — смержен в main
-- PR #13 (3z) — смержен в main (10dc4d1)
-- PR #14 (3a) — смержен в main (bb4eea8b)
-- Ветка `task-workflows-sandbox` — обновление workflows для sandbox-*
-- Ветка `sandbox-1` — пачка ядра этапа 2 (цель слияния 3b/3c/3d)
-- Ветка `backup-pre-stage2` — бэкап main до этапа 2
-- Ветки задач: `task-3b-market`, `task-3c-contracts`, `task-3d-enterprise-report` (ТЗ созданы)
+## Очередь (ROADMAP)
+1. 3p — layers.test.ts
+2. 3b — market.ts
+3. 3c — contracts.ts
+4. 3d — report.ts
+5. 3h — action.ts
+6. 3e — stage2.ts
+7. check:invariants
+8. 3f — stage2.json
+9. 3g — bench 50 enterprises
+10. vite/vitest (отложено)
 
-## Активные ТЗ
-- 3b: docs/tasks/3b-market.md (ветка task-3b-market → PR в sandbox-1)
-- 3c: docs/tasks/3c-contracts.md (ветка task-3c-contracts → PR в sandbox-1)
-- 3d: docs/tasks/3d-enterprise-report.md (ветка task-3d-enterprise-report → PR в sandbox-1)
+## Ветки
+- main: 10dc4d1 (зелёный)
+- sandbox-1: f2741a7 (база для этапа 2)
+- task-3a2-architect-decisions-v2: новая ветка для PR
+- task-3p-layers-test: PR #17
 
-## Блокеры
-- Нет
-
-## Документы
-- docs/mechanics/stage2-core.md — описание ядра этапа 2
-- docs/DECISIONS.md — решения (§13, §16, §17, §17a)
-- docs/PROCESS.md — процесс работы
-- docs/queue.md — очередь задач
+---
+*Обновляется при смене фазы*

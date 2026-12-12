@@ -129,8 +129,8 @@ function computeStockSnapshot(enterprise: Enterprise): StockSnapshot {
 /**
  * Диагноз простоя на копии состояния в порядке stepEnterprise:
  * 1. Мощность (drawPower + grantPower)
- * 2. Входы (hasInputs)
- * 3. Место (hasRoom)
+ * 2. Входы (hasInputs) — на складе ПОСЛЕ потребления топлива
+ * 3. Место (hasRoom) — на складе ПОСЛЕ потребления топлива
  * Возвращает первый невыполненный модуль по порядку id или 'works'.
  */
 function diagnoseDowntime(enterprise: Enterprise, sources: readonly EnergySource[]): DowntimeKind {
@@ -155,20 +155,20 @@ function diagnoseDowntime(enterprise: Enterprise, sources: readonly EnergySource
 
   for (const module of ordered) {
     if (!granted.has(module.id)) return 'no_power';
-    // Проверка входов на оригинальном складе (до производства)
+    // Проверка входов на складе ПОСЛЕ drawPower (как в stepEnterprise)
     let hasAllInputs = true;
     for (const good of Object.keys(module.inputs)) {
-      if ((enterprise.stock[good] ?? 0) < (module.inputs[good] as number)) {
+      if ((stockCopy[good] ?? 0) < (module.inputs[good] as number)) {
         hasAllInputs = false;
         break;
       }
     }
     if (!hasAllInputs) return 'no_inputs';
-    // Проверка места на оригинальном складе
+    // Проверка места на складе ПОСЛЕ drawPower
     let hasRoomForOutputs = true;
     for (const good of Object.keys(module.outputs)) {
       const limit = storageLimit(enterprise, good);
-      const current = enterprise.stock[good] ?? 0;
+      const current = stockCopy[good] ?? 0;
       if (limit - current < (module.outputs[good] as number)) {
         hasRoomForOutputs = false;
         break;

@@ -6,9 +6,8 @@ import {
   submitOrder,
   type Market,
   type GoodConfig,
-  type Order,
 } from '../src/core/market';
-import { createLedger, openAccount, balance, post, type Ledger } from '../src/core/ledger';
+import { createLedger, openAccount, balance, type Ledger } from '../src/core/ledger';
 import { createEnterprise, stockOf, type Enterprise } from '../src/core/enterprise';
 import { MINT_ACCOUNT_ID } from '../src/core/ledger';
 
@@ -311,8 +310,12 @@ describe('рынок: пересчёт цен', () => {
     expect(price1).toBeLessThan(1200); // упала от basePrice
     expect(price1).toBeGreaterThan(600); // но ещё не достигла floor
 
-    // Ещё тики без спроса — цена дойдёт до floor
+    // Ещё тики с огромным предложением и ничтожным спросом — цена дойдёт до floor.
+    // Заявки живут один тик и цена пересчитывается только по заявкам этого тика
+    // (docs/mechanics/stage2-core.md, решение 3), поэтому подаём их каждый тик.
     for (let t = 2; t <= 50; t++) {
+      submitOrder(market, { enterpriseId: 'buyer', good: 'ore', side: 'buy', quantity: 1 });
+      submitOrder(market, { enterpriseId: 'seller', good: 'ore', side: 'sell', quantity: 10000 });
       stepMarket(market, enterprises, ledger, t);
     }
     const priceFinal = market.prices.get('ore')!;
@@ -340,8 +343,12 @@ describe('рынок: пересчёт цен', () => {
     expect(price1).toBeGreaterThan(1200); // выросла от basePrice
     expect(price1).toBeLessThan(2400); // но ещё не достигла cap
 
-    // Ещё тики без предложения — цена дойдёт до cap
+    // Ещё тики с огромным спросом и ничтожным предложением — цена дойдёт до cap.
+    // Заявки живут один тик и цена пересчитывается только по заявкам этого тика
+    // (docs/mechanics/stage2-core.md, решение 3), поэтому подаём их каждый тик.
     for (let t = 2; t <= 50; t++) {
+      submitOrder(market, { enterpriseId: 'buyer', good: 'ore', side: 'buy', quantity: 10000 });
+      submitOrder(market, { enterpriseId: 'seller', good: 'ore', side: 'sell', quantity: 1 });
       stepMarket(market, enterprises, ledger, t);
     }
     const priceFinal = market.prices.get('ore')!;
@@ -583,6 +590,6 @@ describe('рынок: submitOrder валидация', () => {
     const market = createTestMarket();
     expect(() =>
       submitOrder(market, { enterpriseId: 'e1', good: 'ore', side: 'hold' as any, quantity: 1 }),
-    ).toThrow(/buy или sell/);
+    ).toThrow(/buy.*или.*sell/);
   });
 });

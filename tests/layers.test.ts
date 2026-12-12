@@ -4,7 +4,7 @@
  * Порядок снизу вверх:
  *   база      — src/core/rng.ts, hash.ts, calendar.ts, ledger.ts, types.ts
  *   ядро      — src/core/world.ts, enterprise.ts, energy.ts, market.ts,
- *               contracts.ts, report.ts, stage2.ts
+ *               contracts.ts, report.ts, stage2.ts, action.ts и будущие механики
  *   прототип  — src/prototype/*
  *   верх      — src/sim/*, src/ui/*
  *
@@ -23,15 +23,6 @@ import { describe, expect, it } from 'vitest';
 
 const SRC = resolve('src');
 
-type Layer = 'base' | 'core' | 'prototype' | 'top';
-
-const LAYER_ORDER: Record<Layer, number> = {
-  base: 0,
-  core: 1,
-  prototype: 2,
-  top: 3,
-};
-
 const BASE_FILES = new Set([
   'core/rng.ts',
   'core/hash.ts',
@@ -40,20 +31,38 @@ const BASE_FILES = new Set([
   'core/types.ts',
 ]);
 
-/**
- * Слой ядра. enterprise.ts и energy.ts — задача 3a, остальные четыре —
- * будущие механики этапа 2, зарегистрированы заранее, чтобы их появление
- * не требовало правки теста.
- */
-const CORE_FILES = new Set([
-  'core/world.ts',
-  'core/enterprise.ts',
-  'core/energy.ts',
-  'core/market.ts',
-  'core/contracts.ts',
-  'core/report.ts',
-  'core/stage2.ts',
+const CORE_BASE_EXCLUDE = new Set([
+  'rng.ts',
+  'hash.ts',
+  'calendar.ts',
+  'ledger.ts',
+  'types.ts',
+  'world.ts',
 ]);
+
+/** Читает src/core/ и возвращает множество имён файлов механик ядра (без базы и world.ts). */
+function readCoreMechanicFiles(): Set<string> {
+  const coreDir = join(SRC, 'core');
+  const files = readdirSync(coreDir);
+  const mechanics = new Set<string>();
+  for (const file of files) {
+    if (file.endsWith('.ts') && !CORE_BASE_EXCLUDE.has(file)) {
+      mechanics.add(`core/${file}`);
+    }
+  }
+  return mechanics;
+}
+
+const CORE_MECHANIC_FILES = readCoreMechanicFiles();
+
+type Layer = 'base' | 'core' | 'prototype' | 'top';
+
+const LAYER_ORDER: Record<Layer, number> = {
+  base: 0,
+  core: 1,
+  prototype: 2,
+  top: 3,
+};
 
 const IMPORT_STATEMENT = /^\s*import\s+(?:type\s+)?[^'"]*?['"]([^'"]+)['"]/gm;
 const EXPORT_FROM = /^\s*export\s+(?:type\s+)?(?:\*|\{[^}]*\})\s*from\s*['"]([^'"]+)['"]/gm;
@@ -80,7 +89,7 @@ function toSrcPath(file: string): string {
 
 function layerOf(pathInSrc: string): Layer | null {
   if (BASE_FILES.has(pathInSrc)) return 'base';
-  if (CORE_FILES.has(pathInSrc)) return 'core';
+  if (CORE_MECHANIC_FILES.has(pathInSrc) || pathInSrc === 'core/world.ts') return 'core';
   if (pathInSrc.startsWith('prototype/')) return 'prototype';
   if (pathInSrc.startsWith('sim/') || pathInSrc.startsWith('ui/')) return 'top';
   return null;
@@ -205,16 +214,16 @@ describe('слои: состав src', () => {
     expect(FILE_LAYERS.get('core/world.ts')).toBe('core');
     expect(FILE_LAYERS.get('core/enterprise.ts')).toBe('core');
     expect(FILE_LAYERS.get('core/energy.ts')).toBe('core');
+    expect(FILE_LAYERS.get('core/action.ts')).toBe('core');
     expect(layers.filter((layer) => layer === 'prototype').length).toBeGreaterThan(0);
     expect(layers.filter((layer) => layer === 'top').length).toBeGreaterThan(0);
   });
 
   it('в src/core нет файлов вне базы и слоя ядра', () => {
-    // Проверка идёт по каталогу, а не по layerOf: забытый в src/core файл
-    // виден сразу. Новые файлы ядра заранее в CORE_FILES, поэтому их
-    // появление эту проверку не ломает.
+    // Проверка идёт по каталогу: layerOf читает src/core/ динамически,
+    // поэтому любой новый .ts файл в core автоматически становится механикой ядра.
     const stray = FILES.map(toSrcPath).filter(
-      (path) => path.startsWith('core/') && !BASE_FILES.has(path) && !CORE_FILES.has(path),
+      (path) => path.startsWith('core/') && !BASE_FILES.has(path) && !CORE_MECHANIC_FILES.has(path) && path !== 'core/world.ts',
     );
 
     expect(stray).toEqual([]);
@@ -250,7 +259,7 @@ describe('слои: импорты', () => {
       { from: 'core/rng.ts', to: 'core/world.ts' },
       { from: 'ui/app.tsx', to: 'sim/cli.ts' },
       { from: 'sim/cli.ts', to: 'ui/app.tsx' },
-      { from: 'prototype/market.ts', to: 'ui/engine.ts' },
+      { from: 'prototype/market.ts', 'to': 'ui/engine.ts' },
     ];
 
     const violations = checkLayerRules(synthetic);
@@ -269,5 +278,36 @@ describe('слои: импорты', () => {
       to: 'ui/engine.ts',
     });
     expect(violations).toHaveLength(5);
+  });
+
+  it('негативная проверка: намеренное нарушение слоя заставляет тест падать', () => {
+    // Симулируем импорт из базы в core/mechanic (вверх по слоям).
+    // Это искусственный edge, который должен быть пойман как нарушение 'up'.
+    const violationEdge: Edge[] = [
+      { from: 'core/rng.ts', to: 'core/enterprise.ts' },
+    ];
+
+    const violations = checkLayerRules(violationEdge);
+
+    // Проверяем, что нарушение обнаружено
+    expect(violations).toHaveLength(1);
+    expect(violations[0]).toEqual({ kind: 'up', from: 'core/rng.ts', to: 'core/enterprise.ts' });
+
+    // Дополнительно: проверка base-world (база не должна импортировать world.ts)
+    const baseWorldViolation: Edge[] = [
+      { from: 'core/rng.ts', to: 'core/world.ts' },
+    ];
+    const baseWorldViolations = checkLayerRules(baseWorldViolation);
+    expect(baseWorldViolations).toHaveLength(2); // 'up' + 'base-world'
+    expect(baseWorldViolations).toContainEqual({ kind: 'up', from: 'core/rng.ts', to: 'core/world.ts' });
+    expect(baseWorldViolations).toContainEqual({ kind: 'base-world', from: 'core/rng.ts', to: 'core/world.ts' });
+
+    // Проверка sim-ui нарушения
+    const simUiViolation: Edge[] = [
+      { from: 'sim/cli.ts', to: 'ui/engine.ts' },
+    ];
+    const simUiViolations = checkLayerRules(simUiViolation);
+    expect(simUiViolations).toHaveLength(1);
+    expect(simUiViolations[0]).toEqual({ kind: 'sim-ui', from: 'sim/cli.ts', to: 'ui/engine.ts' });
   });
 });

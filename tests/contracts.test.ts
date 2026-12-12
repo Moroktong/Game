@@ -4,18 +4,14 @@ import {
   balance,
   createLedger,
   openAccount,
-  post,
   totalMoney,
   type Ledger,
 } from '../src/core/ledger';
 import {
   createEnterprise,
-  stepEnterprise,
   stockOf,
-  storageLimit,
   type Enterprise,
 } from '../src/core/enterprise';
-import { solar } from '../src/core/energy';
 import {
   createContract,
   stepContracts,
@@ -151,7 +147,7 @@ describe('createContract', () => {
 
     expect(() => createContract({ ...base, quantityPerPeriod: 0 })).toThrow(/> 0/);
     expect(() => createContract({ ...base, quantityPerPeriod: -1 })).toThrow(/> 0/);
-    expect(() => createContract({ ...base, quantityPerPeriod: 1.5 })).toThrow(/целое/);
+    expect(() => createContract({ ...base, quantityPerPeriod: 1.5 })).toThrow(/цел/);
 
     expect(() => createContract({ ...base, pricePerUnit: 0 })).toThrow(/> 0/);
     expect(() => createContract({ ...base, period: 0 })).toThrow(/> 0/);
@@ -170,7 +166,7 @@ describe('createContract', () => {
 
     expect(() => createContract({ ...base, paymentCount: 0 })).toThrow(/> 0 или -1/);
     expect(() => createContract({ ...base, paymentCount: -2 })).toThrow(/> 0 или -1/);
-    expect(() => createContract({ ...base, paymentCount: 1.5 })).toThrow(/целое/);
+    expect(() => createContract({ ...base, paymentCount: 1.5 })).toThrow(/цел/);
   });
 
   it('отвергает невалидный createdAtTick', () => {
@@ -185,7 +181,7 @@ describe('createContract', () => {
     };
 
     expect(() => createContract({ ...base, createdAtTick: -1 })).toThrow(/>= 0/);
-    expect(() => createContract({ ...base, createdAtTick: 1.5 })).toThrow(/целое/);
+    expect(() => createContract({ ...base, createdAtTick: 1.5 })).toThrow(/цел/);
   });
 });
 
@@ -608,9 +604,14 @@ describe('stepContracts: детерминизм', () => {
   it('порядок контрактов не влияет на результат: сортировка по from/to/good', () => {
     const ledger = createTestLedger();
     const supplier1 = createSupplier({ ore: 100 });
-    const supplier2 = createSupplier({ ore: 100 });
-    supplier2.id = 'supplier2';
-    supplier2.accountId = 'acct-supplier2';
+    const supplier2 = createEnterprise({
+      id: 'supplier2',
+      accountId: 'acct-supplier2',
+      stock: { ore: 100 },
+      modules: [
+        { kind: 'storage', id: 'depot', limits: { ore: 200, metal: 200 } },
+      ],
+    });
     openAccount(ledger, { id: 'acct-supplier2', name: 'Поставщик2', kind: 'player' }, 0);
 
     const buyer = createBuyer();

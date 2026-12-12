@@ -214,6 +214,7 @@ describe('слои: состав src', () => {
     expect(FILE_LAYERS.get('core/world.ts')).toBe('core');
     expect(FILE_LAYERS.get('core/enterprise.ts')).toBe('core');
     expect(FILE_LAYERS.get('core/energy.ts')).toBe('core');
+    expect(FILE_LAYERS.get('core/action.ts')).toBe('core');
     expect(layers.filter((layer) => layer === 'prototype').length).toBeGreaterThan(0);
     expect(layers.filter((layer) => layer === 'top').length).toBeGreaterThan(0);
   });

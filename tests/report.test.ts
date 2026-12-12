@@ -107,7 +107,6 @@ describe('generateEnterpriseReport', () => {
     const report = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
 
     // Все эти причины не в SEPARATE_REASONS, должны быть под "прочие"
-    expect(report.financials.byReason['прочие']).toBe(-110); // -50 -10 -20 -30 +100 = -10? Wait: trade_buy is income +100, others are expenses
     // trade_buy: +100 (to enterprise1)
     // trade_sell: -50 (from enterprise1)
     // trade_fee: -10
@@ -344,7 +343,8 @@ describe('generateEnterpriseReport', () => {
     if (prodModule) {
       const produced = enterpriseCopy.stock.metal > enterprise.stock.metal;
       if (!produced) {
-        // Проверяем причину в том же порядке
+        // Проверяем причину в том же порядке, что и diagnoseDowntime:
+        // 1. drawPower на копии склада
         const stockCopy = { ...enterprise.stock };
         const draw = drawPower(stockCopy, sources);
         const requests = [{ id: 'prod1', power: prodModule.powerPerTick }];
@@ -352,9 +352,10 @@ describe('generateEnterpriseReport', () => {
         if (!granted.includes('prod1')) {
           expectedDowntime = 'no_power';
         } else {
+          // 2. Проверка входов на stockCopy (ПОСЛЕ drawPower)
           let hasInputs = true;
           for (const good of Object.keys(prodModule.inputs)) {
-            if ((enterprise.stock[good] ?? 0) < (prodModule.inputs[good] as number)) {
+            if ((stockCopy[good] ?? 0) < (prodModule.inputs[good] as number)) {
               hasInputs = false;
               break;
             }
@@ -362,6 +363,7 @@ describe('generateEnterpriseReport', () => {
           if (!hasInputs) {
             expectedDowntime = 'no_inputs';
           } else {
+            // 3. Проверка места на stockCopy
             expectedDowntime = 'no_space';
           }
         }

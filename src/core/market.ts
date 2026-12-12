@@ -12,7 +12,7 @@
  * Сделка = одна проводка market_pay + передача товара между складами одной функцией.
  */
 import { balance, post, type Ledger } from './ledger';
-import { stockOf, storageLimit, type Enterprise, type Stock } from './enterprise';
+import { stockOf, storageLimit, type Enterprise } from './enterprise';
 import { compareId } from './energy';
 
 /** Конфигурация товара на рынке. */
@@ -259,6 +259,11 @@ export function stepMarket(
         }
 
         if (seller.quantity === 0) {
+          sellerIndex++;
+        }
+        // Если сделка не прошла — переходим к следующему продавцу,
+        // иначе зацикливаемся на одной паре (нет денег, нет товара, нет места, сам себе).
+        if (!executed) {
           sellerIndex++;
         }
       }

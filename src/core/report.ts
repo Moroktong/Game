@@ -3,9 +3,8 @@
  * Чистая функция, не мутирует входные данные.
  */
 import { balance, recentPostings, type Ledger, type Posting, type PostingReason } from './ledger';
-import { type Enterprise } from './enterprise';
-import { type EnergySource, drawPower, grantPower, compareId, type PowerRequest } from './energy';
-import { type Stock } from './energy';
+import { type Enterprise, type ProductionModule, storageLimit } from './enterprise';
+import { type EnergySource, drawPower, grantPower, compareId, type PowerRequest, type Stock } from './energy';
 
 /** Причины проводок, выделяемые в отчёте отдельно. */
 const SEPARATE_REASONS: readonly PostingReason[] = ['market_pay', 'contract_pay', 'energy_pay'] as const;
@@ -151,7 +150,7 @@ function diagnoseDowntime(enterprise: Enterprise, sources: readonly EnergySource
   const granted = new Set(grantPower(requests, draw.power));
 
   const ordered = enterprise.modules
-    .filter((module): module is import('./enterprise').ProductionModule => module.kind === 'production')
+    .filter((module): module is ProductionModule => module.kind === 'production')
     .sort((a, b) => compareId(a.id, b.id));
 
   for (const module of ordered) {
@@ -159,7 +158,7 @@ function diagnoseDowntime(enterprise: Enterprise, sources: readonly EnergySource
     // Проверка входов на оригинальном складе (до производства)
     let hasAllInputs = true;
     for (const good of Object.keys(module.inputs)) {
-      if (enterprise.stock[good] ?? 0 < (module.inputs[good] as number)) {
+      if ((enterprise.stock[good] ?? 0) < (module.inputs[good] as number)) {
         hasAllInputs = false;
         break;
       }
@@ -179,20 +178,6 @@ function diagnoseDowntime(enterprise: Enterprise, sources: readonly EnergySource
   }
 
   return 'works';
-}
-
-// Вспомогательная функция из enterprise.ts (не экспортируется, дублируем логику)
-function storageLimit(enterprise: Enterprise, good: string): number {
-  let limit = 0;
-  let found = false;
-  for (const module of enterprise.modules) {
-    if (module.kind !== 'storage') continue;
-    const value = module.limits[good];
-    if (value === undefined) continue;
-    limit += value;
-    found = true;
-  }
-  return found ? limit : Number.POSITIVE_INFINITY;
 }
 
 /**

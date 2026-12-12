@@ -113,14 +113,19 @@ function computeStockSnapshot(enterprise: Enterprise): StockSnapshot {
     quantities[good] = enterprise.stock[good];
   }
 
-  const limits: Record<string, number> = {};
+  // Собираем все товары, с которыми работает предприятие: склад, входы, выходы.
+  const allGoods = new Set<string>();
+  for (const good of Object.keys(enterprise.stock)) allGoods.add(good);
   for (const module of enterprise.modules) {
-    if (module.kind !== 'storage') continue;
-    for (const good of Object.keys(module.limits)) {
-      const limit = module.limits[good] as number;
-      if (limits[good] === undefined) limits[good] = limit;
-      else limits[good] += limit;
+    if (module.kind === 'production') {
+      for (const good of Object.keys(module.inputs)) allGoods.add(good);
+      for (const good of Object.keys(module.outputs)) allGoods.add(good);
     }
+  }
+
+  const limits: Record<string, number> = {};
+  for (const good of allGoods) {
+    limits[good] = storageLimit(enterprise, good);
   }
 
   return { quantities, limits };

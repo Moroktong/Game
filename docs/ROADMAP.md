@@ -2,39 +2,32 @@
 
 ## Порядок задач
 
-1. **3p** — layers.test.ts: проверка слоёв по каталогу + негативная проверка
-2. **3b + 3c + 3d** (параллельно):
-   - 3b: src/core/market.ts — рынок системы
-   - 3c: src/core/contracts.ts — контракты поставки
-   - 3d: src/core/report.ts — отчёт предприятия
-3. **3h** — src/core/action.ts — единый вход действий (placeOrder, createContract)
-4. **3e** — stage2.ts: сборка тика (stepEnterprise → contracts → market)
-5. **check:invariants** — тест инвариантов (баланс 0, детерминизм, stateHash)
-6. **3f** — scenario stage2.json: данные для ore→metal→parts, 10k тиков
-7. **3g** — bench: расширение до 50 предприятий, новый ориентир тиков/с
-8. **vite/vitest** — отложено
+| # | id | статус |
+|---|----|--------|
+| 1 | 3p layers.test.ts | сделано (PR #17) |
+| 2 | 3b market, 3c contracts, 3d report | сделано (PR #21, #20, #22) |
+| 3 | 3h action | сделано (PR #23) |
+| 4 | 3e stage2 | сделано (PR #24) |
+| 5 | check:invariants | сделано (PR #26) |
+| 6 | 3f стартовый мир stage2.json | сделано (PR #27) |
+| 7 | 3g bench 50 предприятий | в работе (PR #33) |
+| 8 | дежурная проверка sandbox-1 (DUTY.md, LAST.md) | не начата |
+| 9 | 3f-bots: 5-10 предприятий, политика в данных | нужно ТЗ |
+| 10 | prototype-out: вывод src/prototype (ВОРОТА, новый эталон stage2) | нужно ТЗ |
+| 11 | map: npm run map → docs/MAP.md | нужно ТЗ |
+| 12 | vite/vitest обновление | отложено |
+| 13 | покрытие тестами границ | нужно ТЗ |
+| 14 | черновики механик: кредиты, затем акции (docs/mechanics/drafts/, статус draft) | не начато |
 
-## Зависимости
-- 3p должен быть первым (тест слоёв ловит нарушения в 3b-3h)
-- 3b, 3c, 3d независимы между собой, но все читают enterprise/energy
-- 3h после 3b-3d (нужен market, contracts)
-- 3e после 3h (собирает тик через action)
-- check:invariants после 3e
-- 3f после check:invariants (сценарий на рабочем ядре)
-- 3g после 3f (бенчмарк на сценарии)
+## Перенос в main
+Условия: CI зелёный, дежурная проверка этой головы без КРИТ, нет открытых issues «КРИТ:». Перенос одним squash-PR из sandbox-1, затем sandbox-2 от свежего main.
 
 ## Критерии готовности этапа
 - npm test, npm run build зелёные
 - prototype-market: stateHash e330a76c, баланс 0
-- stage2.json: ore→metal→parts 10k тиков устойчиво
-- bench 50 предприятий: зафиксирован ориентир тиков/с
+- stage2.json: ore→metal→parts устойчиво на 10000 тиков
+- bench 50 предприятий: зафиксирован ориентир тиков/с, два прогона — один stateHash
 - grep DOM/Date.now/Math.random в src/core — пусто
-- job allowed-files зелёен на всех PR
-
-## Риски
-- Числа в stage2.json могут потребовать нескольких итераций подбора
-- Порядок тика (enterprise → contracts → market) критичен для воспроизводимости
-- Атомарность сделки (проверка ДО изменений) — источник багов
 
 ---
 *Обновлено: 2026-12-12*

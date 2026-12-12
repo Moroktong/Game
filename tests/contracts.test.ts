@@ -34,6 +34,16 @@ function createTestLedger(): Ledger {
   return ledger;
 }
 
+/** Создаёт книгу с покупателем, у которого мало денег. */
+function createTestLedgerLowBuyerBalance(buyerBalance: number): Ledger {
+  const ledger = createLedger();
+  ledger.tick = 0;
+  openAccount(ledger, { id: 'mint', name: 'Эмиссия', kind: 'mint' });
+  openAccount(ledger, { id: 'acct-supplier', name: 'Поставщик', kind: 'player' }, 0);
+  openAccount(ledger, { id: 'acct-buyer', name: 'Покупатель', kind: 'player' }, buyerBalance);
+  return ledger;
+}
+
 /** Создаёт предприятие-поставщика с товаром на складе. */
 function createSupplier(stock: Record<string, number> = { ore: 100 }): Enterprise {
   return createEnterprise({
@@ -294,15 +304,8 @@ describe('stepContracts: платёж и поставка по расписан�
 
 describe('stepContracts: нехватка денег у покупателя', () => {
   it('пропускает период, счётчик пропусков +1, деньги и товар не меняются', () => {
-    const ledger = createTestLedger();
-    // У покупателя мало денег.
-    openAccount(ledger, { id: 'acct-buyer', name: 'Покупатель', kind: 'player' }, 100);
-    // Нужно переоткрыть счёт с меньшим балансом — создадим новую книгу.
-    const ledger2 = createLedger();
-    ledger2.tick = 0;
-    openAccount(ledger2, { id: 'mint', name: 'Эмиссия', kind: 'mint' });
-    openAccount(ledger2, { id: 'acct-supplier', name: 'Поставщик', kind: 'player' }, 0);
-    openAccount(ledger2, { id: 'acct-buyer', name: 'Покупатель', kind: 'player' }, 100); // 1.00 кр
+    // Создаём книгу с малым балансом покупателя.
+    const ledger = createTestLedgerLowBuyerBalance(100); // 1.00 кр
 
     const supplier = createSupplier({ ore: 100 });
     const buyer = createBuyer();
@@ -323,13 +326,13 @@ describe('stepContracts: нехватка денег у покупателя', (
     });
     const contracts = [contract];
 
-    runContractsAtTick(contracts, enterprises, ledger2, 5);
+    runContractsAtTick(contracts, enterprises, ledger, 5);
 
     // Ничего не изменилось.
     expect(stockOf(supplier, 'ore')).toBe(100);
     expect(stockOf(buyer, 'ore')).toBe(0);
-    expect(balance(ledger2, 'acct-buyer')).toBe(100);
-    expect(balance(ledger2, 'acct-supplier')).toBe(0);
+    expect(balance(ledger, 'acct-buyer')).toBe(100);
+    expect(balance(ledger, 'acct-supplier')).toBe(0);
     expect(contract.paymentsMade).toBe(0);
     expect(contract.consecutiveMisses).toBe(1);
     expect(contract.terminated).toBe(false);

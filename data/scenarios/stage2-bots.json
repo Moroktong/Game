@@ -20,7 +20,7 @@
     {
       "id": "mine-1",
       "accountId": "acc-mine-1",
-      "stock": { "parts": 4 },
+      "stock": { "parts": 10 },
       "sources": [ { "kind": "solar", "id": "sol-mine-1", "power": 2 } ],
       "modules": [
         { "kind": "production", "id": "mine-1-prod", "inputs": { "parts": 2 }, "outputs": { "ore": 10 }, "powerPerTick": 2 },
@@ -29,14 +29,14 @@
       "policy": {
         "goods": [
           { "good": "parts", "buyUpTo": 20 },
-          { "good": "ore", "sellAbove": 30, "reserve": 10 }
+          { "good": "ore", "sellAbove": 20, "reserve": 10 }
         ]
       }
     },
     {
       "id": "mine-2",
       "accountId": "acc-mine-2",
-      "stock": { "parts": 4 },
+      "stock": { "parts": 10 },
       "sources": [ { "kind": "solar", "id": "sol-mine-2", "power": 2 } ],
       "modules": [
         { "kind": "production", "id": "mine-2-prod", "inputs": { "parts": 2 }, "outputs": { "ore": 10 }, "powerPerTick": 2 },
@@ -45,14 +45,14 @@
       "policy": {
         "goods": [
           { "good": "parts", "buyUpTo": 20 },
-          { "good": "ore", "sellAbove": 30, "reserve": 10 }
+          { "good": "ore", "sellAbove": 20, "reserve": 10 }
         ]
       }
     },
     {
       "id": "smelter-1",
       "accountId": "acc-smelter-1",
-      "stock": { "ore": 20 },
+      "stock": { "ore": 30 },
       "sources": [ { "kind": "solar", "id": "sol-smelter-1", "power": 3 } ],
       "modules": [
         { "kind": "production", "id": "smelter-1-prod", "inputs": { "ore": 10 }, "outputs": { "metal": 5 }, "powerPerTick": 3 },
@@ -61,14 +61,14 @@
       "policy": {
         "goods": [
           { "good": "ore", "buyUpTo": 40 },
-          { "good": "metal", "sellAbove": 20, "reserve": 10 }
+          { "good": "metal", "sellAbove": 10, "reserve": 5 }
         ]
       }
     },
     {
       "id": "smelter-2",
       "accountId": "acc-smelter-2",
-      "stock": { "ore": 20 },
+      "stock": { "ore": 30 },
       "sources": [ { "kind": "solar", "id": "sol-smelter-2", "power": 3 } ],
       "modules": [
         { "kind": "production", "id": "smelter-2-prod", "inputs": { "ore": 10 }, "outputs": { "metal": 5 }, "powerPerTick": 3 },
@@ -77,14 +77,14 @@
       "policy": {
         "goods": [
           { "good": "ore", "buyUpTo": 40 },
-          { "good": "metal", "sellAbove": 20, "reserve": 10 }
+          { "good": "metal", "sellAbove": 10, "reserve": 5 }
         ]
       }
     },
     {
       "id": "factory-1",
       "accountId": "acc-factory-1",
-      "stock": { "metal": 10 },
+      "stock": { "metal": 15 },
       "sources": [ { "kind": "solar", "id": "sol-factory-1", "power": 3 } ],
       "modules": [
         { "kind": "production", "id": "factory-1-prod", "inputs": { "metal": 5 }, "outputs": { "parts": 2 }, "powerPerTick": 3 },
@@ -93,14 +93,14 @@
       "policy": {
         "goods": [
           { "good": "metal", "buyUpTo": 30 },
-          { "good": "parts", "sellAbove": 20, "reserve": 10 }
+          { "good": "parts", "sellAbove": 4, "reserve": 2 }
         ]
       }
     },
     {
       "id": "factory-2",
       "accountId": "acc-factory-2",
-      "stock": { "metal": 10 },
+      "stock": { "metal": 15 },
       "sources": [ { "kind": "solar", "id": "sol-factory-2", "power": 3 } ],
       "modules": [
         { "kind": "production", "id": "factory-2-prod", "inputs": { "metal": 5 }, "outputs": { "parts": 2 }, "powerPerTick": 3 },
@@ -109,7 +109,7 @@
       "policy": {
         "goods": [
           { "good": "metal", "buyUpTo": 30 },
-          { "good": "parts", "sellAbove": 20, "reserve": 10 }
+          { "good": "parts", "sellAbove": 4, "reserve": 2 }
         ]
       }
     }

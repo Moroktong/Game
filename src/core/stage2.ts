@@ -115,7 +115,8 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
     seenEnterprises.add(config.id);
     if (!world.ledger.accounts.has(config.accountId)) {
       throw new Error(
-        `stage2: у предприятия "${config.id}" нет счёта "${config.accountId}"`,      );
+        `stage2: у предприятия "${config.id}" нет счёта "${config.accountId}"`,
+      );
     }
     enterprises.push(
       createEnterprise({
@@ -245,3 +246,4 @@ export function stage2CanonicalState(world: Stage2World): string {
 /** Хеш состояния этапа 2: FNV-1a от канонического вида. */
 export function stage2StateHash(world: Stage2World): string {
   return fnv1a(stage2CanonicalState(world));
+}

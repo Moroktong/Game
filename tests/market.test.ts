@@ -9,7 +9,7 @@ import {
   type Order,
 } from '../src/core/market';
 import { createLedger, openAccount, balance, post, type Ledger } from '../src/core/ledger';
-import { createEnterprise, type Enterprise } from '../src/core/enterprise';
+import { createEnterprise, stockOf, type Enterprise } from '../src/core/enterprise';
 import { MINT_ACCOUNT_ID } from '../src/core/ledger';
 
 /** Создаёт тестовый рынок с тремя товарами: ore, metal, parts. */
@@ -64,9 +64,9 @@ describe('рынок: базовая сделка', () => {
     stepMarket(market, enterprises, ledger, 1);
 
     // Покупатель получил товар
-    expect(enterprises[0].stock.ore).toBe(5);
+    expect(stockOf(enterprises[0], 'ore')).toBe(5);
     // Продавец потерял товар
-    expect(enterprises[1].stock.ore).toBe(5);
+    expect(stockOf(enterprises[1], 'ore')).toBe(5);
     // Деньги перешли от покупателя к продавцу
     expect(balance(ledger, 'buyer-acct')).toBe(10000 - 5 * 1200); // 1200 = basePrice ore
     expect(balance(ledger, 'seller-acct')).toBe(5 * 1200);
@@ -98,9 +98,9 @@ describe('рынок: базовая сделка', () => {
     stepMarket(market, enterprises, ledger, 1);
 
     // buyer1 (id меньше) получает 4, buyer2 получает 4, продавец отдаёт 8
-    expect(enterprises[0].stock.ore).toBe(4);
-    expect(enterprises[1].stock.ore).toBe(4);
-    expect(enterprises[2].stock.ore).toBe(2);
+    expect(stockOf(enterprises[0], 'ore')).toBe(4);
+    expect(stockOf(enterprises[1], 'ore')).toBe(4);
+    expect(stockOf(enterprises[2], 'ore')).toBe(2);
   });
 });
 
@@ -122,8 +122,8 @@ describe('рынок: отклонение сделок', () => {
     stepMarket(market, enterprises, ledger, 1);
 
     // Ничего не изменилось
-    expect(enterprises[0].stock.ore).toBe(0);
-    expect(enterprises[1].stock.ore).toBe(10);
+    expect(stockOf(enterprises[0], 'ore')).toBe(0);
+    expect(stockOf(enterprises[1], 'ore')).toBe(10);
     expect(balance(ledger, 'buyer-acct')).toBe(1000);
     expect(balance(ledger, 'seller-acct')).toBe(0);
   });
@@ -144,8 +144,8 @@ describe('рынок: отклонение сделок', () => {
 
     stepMarket(market, enterprises, ledger, 1);
 
-    expect(enterprises[0].stock.ore).toBe(0);
-    expect(enterprises[1].stock.ore).toBe(3);
+    expect(stockOf(enterprises[0], 'ore')).toBe(0);
+    expect(stockOf(enterprises[1], 'ore')).toBe(3);
     expect(balance(ledger, 'buyer-acct')).toBe(10000);
     expect(balance(ledger, 'seller-acct')).toBe(0);
   });
@@ -166,8 +166,8 @@ describe('рынок: отклонение сделок', () => {
 
     stepMarket(market, enterprises, ledger, 1);
 
-    expect(enterprises[0].stock.ore).toBe(8);
-    expect(enterprises[1].stock.ore).toBe(10);
+    expect(stockOf(enterprises[0], 'ore')).toBe(8);
+    expect(stockOf(enterprises[1], 'ore')).toBe(10);
     expect(balance(ledger, 'buyer-acct')).toBe(10000);
     expect(balance(ledger, 'seller-acct')).toBe(0);
   });
@@ -186,7 +186,7 @@ describe('рынок: отклонение сделок', () => {
 
     stepMarket(market, enterprises, ledger, 1);
 
-    expect(enterprises[0].stock.ore).toBe(10);
+    expect(stockOf(enterprises[0], 'ore')).toBe(10);
     expect(balance(ledger, 'self-acct')).toBe(10000);
   });
 });
@@ -212,9 +212,9 @@ describe('рынок: порядок обслуживания по id', () => {
     stepMarket(market, enterprises, ledger, 1);
 
     // 'a' имеет меньший id, получает товар первым
-    expect(enterprises[1].stock.ore).toBe(5); // a
-    expect(enterprises[0].stock.ore).toBe(0); // b
-    expect(enterprises[2].stock.ore).toBe(0); // seller sold all
+    expect(stockOf(enterprises[1], 'ore')).toBe(5); // a
+    expect(stockOf(enterprises[0], 'ore')).toBe(0); // b
+    expect(stockOf(enterprises[2], 'ore')).toBe(0); // seller sold all
   });
 
   it('продавцы обслуживаются по возрастанию id', () => {
@@ -237,14 +237,14 @@ describe('рынок: порядок обслуживания по id', () => {
     stepMarket(market, enterprises, ledger, 1);
 
     // 'a' имеет меньший id, продаёт первым
-    expect(enterprises[2].stock.ore).toBe(0); // a sold all
-    expect(enterprises[1].stock.ore).toBe(5); // b didn't sell
-    expect(enterprises[0].stock.ore).toBe(5); // buyer got from a
+    expect(stockOf(enterprises[2], 'ore')).toBe(0); // a sold all
+    expect(stockOf(enterprises[1], 'ore')).toBe(5); // b didn't sell
+    expect(stockOf(enterprises[0], 'ore')).toBe(5); // buyer got from a
   });
 });
 
 describe('рынок: пересчёт цен', () => {
-  it('цена растёт приspre > предложении', () => {
+  it('цена растёт при спросе > предложении', () => {
     const market = createTestMarket();
     const ledger = createTestLedger([
       { id: 'buyer-acct', balance: 100000 },
@@ -307,12 +307,16 @@ describe('рынок: пересчёт цен', () => {
 
     stepMarket(market, enterprises, ledger, 1);
     const price1 = market.prices.get('ore')!;
-    expect(price1).toBe(600); // floor
+    // adjustRateBp=500 = 5% за тик, цена движется к floor постепенно
+    expect(price1).toBeLessThan(1200); // упала от basePrice
+    expect(price1).toBeGreaterThan(600); // но ещё не достигла floor
 
-    // Ещё тик без спроса
-    stepMarket(market, enterprises, ledger, 2);
-    const price2 = market.prices.get('ore')!;
-    expect(price2).toBe(600); // остаётся на floor
+    // Ещё тики без спроса — цена дойдёт до floor
+    for (let t = 2; t <= 50; t++) {
+      stepMarket(market, enterprises, ledger, t);
+    }
+    const priceFinal = market.prices.get('ore')!;
+    expect(priceFinal).toBe(600); // floor
   });
 
   it('цена не выходит за cap', () => {
@@ -332,12 +336,16 @@ describe('рынок: пересчёт цен', () => {
 
     stepMarket(market, enterprises, ledger, 1);
     const price1 = market.prices.get('ore')!;
-    expect(price1).toBe(2400); // cap
+    // adjustRateBp=500 = 5% за тик, цена движется к cap постепенно
+    expect(price1).toBeGreaterThan(1200); // выросла от basePrice
+    expect(price1).toBeLessThan(2400); // но ещё не достигла cap
 
-    // Ещё тик без предложения
-    stepMarket(market, enterprises, ledger, 2);
-    const price2 = market.prices.get('ore')!;
-    expect(price2).toBe(2400); // остаётся на cap
+    // Ещё тики без предложения — цена дойдёт до cap
+    for (let t = 2; t <= 50; t++) {
+      stepMarket(market, enterprises, ledger, t);
+    }
+    const priceFinal = market.prices.get('ore')!;
+    expect(priceFinal).toBe(2400); // cap
   });
 
   it('цена не меняется при равном спросе и предложении', () => {
@@ -405,8 +413,8 @@ describe('рынок: детерминизм', () => {
       stepMarket(market, enterprises, ledger, 1);
 
       return {
-        buyerStock: enterprises[0].stock.ore,
-        sellerStock: enterprises[1].stock.ore,
+        buyerStock: stockOf(enterprises[0], 'ore'),
+        sellerStock: stockOf(enterprises[1], 'ore'),
         buyerBalance: balance(ledger, 'buyer-acct'),
         sellerBalance: balance(ledger, 'seller-acct'),
         price: market.prices.get('ore'),
@@ -445,8 +453,8 @@ describe('рынок: детерминизм', () => {
       stepMarket(market, enterprises, ledger, 1);
 
       return {
-        aStock: enterprises[1].stock.ore,
-        bStock: enterprises[0].stock.ore,
+        aStock: stockOf(enterprises[1], 'ore'),
+        bStock: stockOf(enterprises[0], 'ore'),
       };
     }
 

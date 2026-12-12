@@ -1,0 +1,207 @@
+/**
+ * Единый вход действий: единственное место, где состояние мира меняется
+ * снаружи шага (сценарий, боты, игрок).
+ *
+ * Действие — простые сериализуемые данные (JSON), поэтому снаружи нельзя
+ * передать функцию, ссылку на объект или что-то ещё, что нельзя сохранить.
+ * Два действия первого среза:
+ * - `placeOrder` — заявка предприятия на рынок системы;
+ * - `createContract` — контракт поставки между двумя предприятиями.
+ *
+ * Правила:
+ * - `applyAction` не бросает исключений: отклонённое действие возвращает
+ *   `{ ok: false, reason }` и не меняет мир;
+ * - все условия проверяются ДО изменения, как в сделке рынка и контракта;
+ * - слой: action читает market, contracts, enterprise и книгу; никто из них
+ *   не импортирует action;
+ * - случайности и часов в файле нет: результат зависит только от состояния
+ *   мира и самого действия, поэтому одинаковый seed и одинаковый список
+ *   действий дают одинаковое состояние.
+ */
+import { balance } from './ledger';
+import { stockOf, storageLimit, type Enterprise } from './enterprise';
+import { submitOrder, type Market, type OrderSide } from './market';
+import { createContract, PERPETUAL, type Contract } from './contracts';
+import type { World } from './world';
+
+/**
+ * Мир, которого достаточно действию: ядро этапа 1 плюс реестры этапа 2.
+ * Сборка такого мира — задача 3e (stage2.ts); здесь только требование к форме.
+ */
+export interface ActionWorld extends World {
+  /** Рынок системы: цены, товары и заявки текущего тика. */
+  readonly market: Market;
+  /** Предприятия системы; порядок хранения свободный. */
+  readonly enterprises: readonly Enterprise[];
+  /** Контракты поставки; новые действия дописывают сюда. */
+  readonly contracts: Contract[];
+}
+
+/** Заявка предприятия на рынок системы. */
+export interface PlaceOrderAction {
+  readonly type: 'placeOrder';
+  /** id предприятия, подающего заявку. */
+  readonly enterpriseId: string;
+  /** id товара. */
+  readonly good: string;
+  /** Сторона: 'buy' или 'sell'. */
+  readonly side: OrderSide;
+  /** Количество товара (целое, > 0). */
+  readonly quantity: number;
+}
+
+/** Контракт поставки: поставщик from — получателю to, оплата по расписанию. */
+export interface CreateContractAction {
+  readonly type: 'createContract';
+  /** id предприятия-поставщика (откуда товар). */
+  readonly from: string;
+  /** id предприятия-получателя (куда товар и кто платит). */
+  readonly to: string;
+  /** id товара. */
+  readonly good: string;
+  /** Количество товара за период (целое, > 0). */
+  readonly quantityPerPeriod: number;
+  /** Цена за единицу в сотых долях кредита (целое, > 0). */
+  readonly pricePerUnit: number;
+  /** Период в тиках (целое, > 0). */
+  readonly periodTicks: number;
+  /** Число платежей; не задано — бессрочный (PERPETUAL). */
+  readonly totalPayments?: number;
+}
+
+export type Action = PlaceOrderAction | CreateContractAction;
+
+/** Причина отклонения действия. 'ok' — действие применено. */
+export type ActionReason =
+  | 'ok'
+  | 'unknown_action'
+  | 'bad_action'
+  | 'unknown_enterprise'
+  | 'unknown_account'
+  | 'unknown_good'
+  | 'bad_quantity'
+  | 'bad_side'
+  | 'bad_contract'
+  | 'same_party'
+  | 'self_trade'
+  | 'no_money'
+  | 'no_goods'
+  | 'no_space';
+
+/** Результат действия: либо применено, либо отклонено с причиной. */
+export interface ActionResult {
+  readonly ok: boolean;
+  /** 'ok' при ok === true; иначе причина отклонения. */
+  readonly reason: ActionReason;
+}
+
+function reject(reason: ActionReason): ActionResult {
+  return { ok: false, reason };
+}
+
+function ok(): ActionResult {
+  return { ok: true, reason: 'ok' };
+}
+
+function findEnterprise(world: ActionWorld, id: string): Enterprise | undefined {
+  for (const enterprise of world.enterprises) {
+    if (enterprise.id === id) return enterprise;
+  }
+  return undefined;
+}
+
+/** Проверяет, что целое число положительное (для количества, цены, периода). */
+function isPositiveInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0;
+}
+
+/**
+ * Заявка. Проверяются предприятие, товар, сторона, количество и ресурсная
+ * база (деньги/товар/место). Покупка у себя отклоняется до исполнения: если у
+ * предприятия уже стоит встречная заявка на тот же товар, это самоторговля.
+ */
+function applyPlaceOrder(world: ActionWorld, action: PlaceOrderAction): ActionResult {
+  const enterprise = findEnterprise(world, action.enterpriseId);
+  if (!enterprise) return reject('unknown_enterprise');
+  if (action.side !== 'buy' && action.side !== 'sell') return reject('bad_side');
+  if (!isPositiveInt(action.quantity)) return reject('bad_quantity');
+  if (!world.market.goods.has(action.good)) return reject('unknown_good');
+  if (!world.ledger.accounts.has(enterprise.accountId)) return reject('unknown_account');
+
+  // Покупка у себя: у предприятия уже стоит встречная заявка на тот же товар.
+  const opposite = action.side === 'buy' ? world.market.sellOrders : world.market.buyOrders;
+  for (const order of opposite) {
+    if (order.enterpriseId === enterprise.id && order.good === action.good) {
+      return reject('self_trade');
+    }
+  }
+
+  if (action.side === 'buy') {
+    const price = world.market.prices.get(action.good) ?? 0;
+    const cost = action.quantity * price;
+    if (balance(world.ledger, enterprise.accountId) < cost) return reject('no_money');
+    const limit = storageLimit(enterprise, action.good);
+    if (limit !== Number.POSITIVE_INFINITY && stockOf(enterprise, action.good) + action.quantity > limit) {
+      return reject('no_space');
+    }
+  } else if (stockOf(enterprise, action.good) < action.quantity) {
+    return reject('no_goods');
+  }
+
+  submitOrder(world.market, {
+    enterpriseId: enterprise.id,
+    good: action.good,
+    side: action.side,
+    quantity: action.quantity,
+  });
+  return ok();
+}
+
+/** Контракт. Проверяются стороны, различие сторон и параметры расписания. */
+function applyCreateContract(world: ActionWorld, action: CreateContractAction): ActionResult {
+  const from = findEnterprise(world, action.from);
+  if (!from) return reject('unknown_enterprise');
+  const to = findEnterprise(world, action.to);
+  if (!to) return reject('unknown_enterprise');
+  if (from.id === to.id) return reject('same_party');
+  if (typeof action.good !== 'string' || action.good === '') return reject('bad_contract');
+  if (!isPositiveInt(action.quantityPerPeriod)) return reject('bad_contract');
+  if (!isPositiveInt(action.pricePerUnit)) return reject('bad_contract');
+  if (!isPositiveInt(action.periodTicks)) return reject('bad_contract');
+
+  const totalPayments = action.totalPayments ?? PERPETUAL;
+  if (totalPayments !== PERPETUAL && !isPositiveInt(totalPayments)) return reject('bad_contract');
+
+  const contract = createContract({
+    from: from.id,
+    to: to.id,
+    good: action.good,
+    quantityPerPeriod: action.quantityPerPeriod,
+    pricePerUnit: action.pricePerUnit,
+    period: action.periodTicks,
+    paymentCount: totalPayments,
+    createdAtTick: world.tick,
+  });
+  world.contracts.push(contract);
+  return ok();
+}
+
+/**
+ * Применяет действие к миру и возвращает результат.
+ * Не бросает исключений: отклонённое действие не меняет мир, но считается.
+ */
+export function applyAction(world: ActionWorld, action: Action): ActionResult {
+  try {
+    switch (action.type) {
+      case 'placeOrder':
+        return applyPlaceOrder(world, action);
+      case 'createContract':
+        return applyCreateContract(world, action);
+      default:
+        return reject('unknown_action');
+    }
+  } catch {
+    // Действие приходит извне как данные: защита от малформленного JSON.
+    return reject('bad_action');
+  }
+}

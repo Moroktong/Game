@@ -245,4 +245,3 @@ export function stage2CanonicalState(world: Stage2World): string {
 /** Хеш состояния этапа 2: FNV-1a от канонического вида. */
 export function stage2StateHash(world: Stage2World): string {
   return fnv1a(stage2CanonicalState(world));
-}

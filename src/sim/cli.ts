@@ -1,88 +1,237 @@
-import { createSimulation } from "../core/simulation";
-import { stepBots } from "../core/bots";
-import { stepStage2 } from "../core/stage2";
-import { loadScenario } from "../core/scenario";
-import { writeFileSync } from "fs";
-import { resolve } from "path";
+/**
+ * Headless-раннер: прогоняет мир без интерфейса и пишет отчёт в reports/latest.md.
+ * Здесь можно трогать файловую систему и часы системы — это не ядро.
+ * Деньги отчёт читает из книги проводок, а не из отдельных счётчиков.
+ */
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import process from 'node:process';
 
-function printUsage() {
-  console.log("Использование:");
-  console.log("  npm run sim -- <scenario> [ticks] [--seed=N] [--json]");
-  console.log("  npm run sim -- prototype-market [ticks] [--seed=N] [--json]");
-  console.log("");
-  console.log("Сценарии:");
-  console.log("  prototype-market  — встроенный прототип рынка";
-  console.log("  <путь к .json>    — файл сценария (stage2-bots и др.)");
-  console.log("");
-  console.log("Опции:");
-  console.log("  --seed=N    — сид RNG (по умолчанию 1)");
-  console.log("  --json      — вывод состояния в JSON (stdout)");
-  console.log("  --help      — эта справка");
+import { formatGameDate, gameDate } from '../core/calendar';
+import {
+  balance,
+  checkInvariant,
+  MINT_ACCOUNT_ID,
+  POSTING_REASONS,
+  totalMoney,
+  type Ledger,
+} from '../core/ledger';
+import type { CoreScenario } from '../core/types';
+import { createWorld, stateHash, step, type World } from '../core/world';
+import {
+  createStage2World,
+  stage2StateHash,
+  stepStage2,
+  type Stage2Scenario,
+} from '../core/stage2';
+import { stepBots } from '../core/policy';
+import {
+  createPrototypeWorld,
+  PLAYER_ACCOUNT_ID,
+  prototypeStateHash,
+  TREASURY_ACCOUNT_ID,
+  stepPrototype,
+  type PrototypeScenario,
+} from '../prototype/market';
+
+interface CliArgs {
+  seed: number;
+  ticks: number;
+  scenario: string;
 }
 
-function parseArgs(argv: string[]) {
-  const args = { scenario: "", ticks: 100, seed: 1, json: false };
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === "--help" || a === "-h") {
-      printUsage();
-      process.exit(0);
+const DEFAULTS: CliArgs = { seed: 1, ticks: 1000, scenario: 'base' };
+
+const REPORT_PATH = resolve('reports', 'latest.md');
+
+interface Simulation {
+  world: World;
+  step(): void;
+  hash(): string;
+}
+
+function parseArgs(argv: string[]): CliArgs {
+  const args: CliArgs = { ...DEFAULTS };
+
+  for (let index = 0; index < argv.length; index += 1) {
+    const key = argv[index];
+    const value = argv[index + 1];
+    if (!key.startsWith('--')) {
+      throw new Error(`Неизвестный аргумент: ${key}`);
     }
-    if (a.startsWith("--seed=")) {
-      args.seed = parseInt(a.slice(7), 10);
-      continue;
+    if (value === undefined || value.startsWith('--')) {
+      throw new Error(`Аргумент ${key} требует значения`);
     }
-    if (a === "--json") {
-      args.json = true;
-      continue;
+    index += 1;
+
+    switch (key) {
+      case '--seed': {
+        const seed = Number(value);
+        if (!Number.isInteger(seed)) throw new Error(`--seed должен быть целым числом, получено "${value}"`);
+        args.seed = seed;
+        break;
+      }
+      case '--ticks': {
+        const ticks = Number(value);
+        if (!Number.isInteger(ticks) || ticks < 0) {
+          throw new Error(`--ticks должен быть целым неотрицательным числом, получено "${value}"`);
+        }
+        args.ticks = ticks;
+        break;
+      }
+      case '--scenario':
+        args.scenario = value;
+        break;
+      default:
+        throw new Error(`Неизвестный флаг: ${key}`);
     }
-    if (!args.scenario) {
-      args.scenario = a;
-      continue;
-    }
-    if (!isNaN(Number(a))) {
-      args.ticks = parseInt(a, 10);
-      continue;
-    }
-    console.error(`Неизвестный аргумент: ${a}`);
-    printUsage();
-    process.exit(1);
   }
+
   return args;
 }
 
-async function main() {
+function loadScenario(name: string): unknown {
+  const path = resolve('data/scenarios', `${name}.json`);
+  const raw = readFileSync(path, 'utf8');
+  return JSON.parse(raw) as unknown;
+}
+
+function isPrototypeScenario(value: unknown): value is PrototypeScenario {
+  if (typeof value !== 'object' || value === null) return false;
+  return Array.isArray((value as { markets?: unknown }).markets);
+}
+
+function isStage2Scenario(value: unknown): value is Stage2Scenario {
+  if (typeof value !== 'object' || value === null) return false;
+  return Array.isArray((value as { enterprises?: unknown }).enterprises);
+}
+
+function createSimulation(scenario: unknown, seed: number): Simulation {
+  if (isStage2Scenario(scenario)) {
+    const world = createStage2World(scenario, seed);
+    return {
+      world,
+      step: () => {
+        stepBots(world);
+        stepStage2(world);
+      },
+      hash: () => stage2StateHash(world),
+    };
+  }
+
+  if (isPrototypeScenario(scenario)) {
+    const world = createPrototypeWorld(scenario, seed);
+    return {
+      world,
+      step: () => {
+        stepPrototype(world);
+      },
+      hash: () => prototypeStateHash(world),
+    };
+  }
+
+  const world = createWorld(scenario as CoreScenario, seed);
+  return {
+    world,
+    step: () => {
+      step(world);
+    },
+    hash: () => stateHash(world),
+  };
+}
+
+/** Баланс счёта в сотых; счёта может не быть (например, в сценарии без счетов). */
+function accountBalance(ledger: Ledger, id: string): number {
+  return ledger.accounts.has(id) ? balance(ledger, id) : 0;
+}
+
+function marketsBalance(ledger: Ledger): number {
+  let sum = 0;
+  for (const account of ledger.accounts.values()) {
+    if (account.kind === 'market') sum += balance(ledger, account.id);
+  }
+  return sum;
+}
+
+/** Сотые доли кредита -> "1 234.56". */
+function credits(cents: number): string {
+  return (cents / 100).toLocaleString('ru-RU', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+function buildReport(args: CliArgs, simulation: Simulation, firstBrokenTick: number | null): string {
+  const world = simulation.world;
+  const ledger = world.ledger;
+  const date = formatGameDate(gameDate(world.startEpochDay, world.tick, world.hoursPerDay));
+  const emitted = 0 - accountBalance(ledger, MINT_ACCOUNT_ID);
+  const total = totalMoney(ledger);
+
+  const lines: string[] = [];
+  lines.push(`# Отчёт симуляции: ${world.scenario.name}`);
+  lines.push('');
+  lines.push(
+    `- Сценарий \`${world.scenario.id}\`, seed \`${args.seed}\`, тиков \`${args.ticks}\`; ` +
+      `состояние: ${date}, тик ${world.tick}`,
+  );
+  lines.push(`- Выпущено денег: ${credits(emitted)} кр (${emitted} сотых)`);
+  lines.push(`- Сумма всех балансов: ${credits(total)} кр (${total} сотых)`);
+  lines.push(
+    `- Балансы: player ${credits(accountBalance(ledger, PLAYER_ACCOUNT_ID))} кр, ` +
+      `treasury ${credits(accountBalance(ledger, TREASURY_ACCOUNT_ID))} кр, ` +
+      `все market ${credits(marketsBalance(ledger))} кр`,
+  );
+  lines.push(`- Проводок: ${ledger.postings}, отклонено: ${ledger.rejectedPostings}`);
+  lines.push('');
+  lines.push('| Причина | Проводок |');
+  lines.push('| --- | ---: |');
+  for (const reason of POSTING_REASONS) {
+    lines.push(`| ${reason} | ${ledger.byReason[reason]} |`);
+  }
+  lines.push('');
+  lines.push(`- Нарушение инварианта: ${firstBrokenTick === null ? 'нет' : `тик ${firstBrokenTick}`}`);
+  return `${lines.join('\n')}\n`;
+}
+
+function main(): void {
   const args = parseArgs(process.argv.slice(2));
-  if (!args.scenario) {
-    console.error("Ошибка: сценарий не указан");
-    printUsage();
-    process.exit(1);
+  const scenario = loadScenario(args.scenario);
+  const simulation = createSimulation(scenario, args.seed);
+  const world = simulation.world;
+
+  let firstBrokenTick: number | null = null;
+  for (let index = 0; index < args.ticks; index += 1) {
+    simulation.step();
+    if (!checkInvariant(world.ledger)) {
+      firstBrokenTick = world.tick;
+      break;
+    }
   }
 
-  let sim;
-  if (args.scenario === "prototype-market") {
-    sim = createSimulation({ seed: args.seed });
-  } else {
-    const scenario = loadScenario(args.scenario);
-    sim = createSimulation({ seed: args.seed, scenario });
-  }
+  const report = buildReport(args, simulation, firstBrokenTick);
+  mkdirSync(resolve('reports'), { recursive: true });
+  writeFileSync(REPORT_PATH, report, 'utf8');
 
-  for (let t = 0; t < args.ticks; t++) {
-    stepBots(sim);
-    stepStage2(sim);
-  }
+  const ledger = world.ledger;
+  const date = formatGameDate(gameDate(world.startEpochDay, world.tick, world.hoursPerDay));
+  const emitted = 0 - accountBalance(ledger, MINT_ACCOUNT_ID);
+  console.log(`Сценарий: ${world.scenario.id}, seed ${args.seed}, тиков ${args.ticks}`);
+  console.log(`Состояние: ${date}, тик ${world.tick}`);
+  console.log(`Выпущено: ${credits(emitted)} кр, сумма балансов: ${credits(totalMoney(ledger))} кр`);
+  console.log(`Проводок: ${ledger.postings}, отклонено: ${ledger.rejectedPostings}`);
+  console.log(`stateHash: ${simulation.hash()}`);
+  console.log(`Инвариант: ${firstBrokenTick === null ? 'ok' : `нарушен на тике ${firstBrokenTick}`}`);
+  console.log(`Отчёт: ${REPORT_PATH}`);
 
-  if (args.json) {
-    const out = JSON.stringify(sim, null, 2);
-    console.log(out);
-  } else {
-    console.log(`Тиков: ${args.ticks}, сид: ${args.seed}`);
-    console.log(`Планет: ${sim.planets.length}, кораблей: ${sim.ships.length}`);
-    console.log(`Кредиты: ${sim.credits}`);
+  if (firstBrokenTick !== null) {
+    process.exitCode = 1;
   }
 }
 
-main().catch((e) => {
-  console.error("Ошибка:", e);
-  process.exit(1);
-});
+try {
+  main();
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
+}

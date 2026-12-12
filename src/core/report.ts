@@ -1,152 +1,173 @@
 /**
- * Отчёт предприятия: доходы, расходы, прибыль, склад, мощность и простои.
- * Чистая функция, не мутирует входные данные.
+ * Отчёт предприятия за период.
+ *
+ * Вычисляется из книги проводок и текущего состояния предприятия.
+ * Не меняет входные данные. Функции чистые и детерминированные.
  */
-import { balance, recentPostings, type Ledger, type Posting, type PostingReason } from './ledger';
-import { type Enterprise, type ProductionModule, storageLimit } from './enterprise';
-import { type EnergySource, drawPower, grantPower, compareId, type PowerRequest, type Stock } from './energy';
+import { balance, recentPostings, type Ledger, type PostingReason } from './ledger';
+import { stockOf, storageLimit, type Enterprise, type ProductionModule } from './enterprise';
+import { drawPower, grantPower, type EnergySource, type PowerRequest, type Stock } from './energy';
+import { compareId } from './energy';
 
-/** Причины проводок, выделяемые в отчёте отдельно. */
+/** Причины проводок, которые выводятся отдельно в финансовом отчёте. */
 const SEPARATE_REASONS: readonly PostingReason[] = ['market_pay', 'contract_pay', 'energy_pay'] as const;
 
-/** Остальные причины объединяются под этим ключом. */
-const OTHER_REASON_KEY = 'прочие';
+/** Диагноз простоя модуля производства. */
+export type DowntimeReason = 'works' | 'no_power' | 'no_inputs' | 'no_space';
 
-/** Вид простоя предприятия. */
-export type DowntimeKind = 'works' | 'no_power' | 'no_inputs' | 'no_space';
-
-/** Снимок мощности и простоев на текущий тик. */
-export interface PowerSnapshot {
-  /** Доступная мощность после отбора топлива реакторами. */
-  readonly availablePower: number;
-  /** Потребность модулей производства по id. */
-  readonly requests: readonly PowerRequest[];
-  /** id модулей, которым мощности достало. */
-  readonly granted: readonly string[];
-  /** Диагноз простоя: первый невыполненный модуль по порядку id. */
-  readonly downtime: DowntimeKind;
+/** Снимок склада: количество и лимит для товара. */
+export interface StockSnapshot {
+  /** Текущее количество на складе. */
+  readonly quantity: number;
+  /** Лимит склада (Infinity, если лимита нет). */
+  readonly limit: number;
 }
 
-/** Доходы и расходы по причине. */
-export interface ReasonAmounts {
-  /** Причина → сумма (положительная для доходов, отрицательная для расходов). */
-  readonly byReason: Record<string, number>;
-  /** Сумма доходов (положительных значений). */
-  readonly income: number;
-  /** Сумма расходов (модуль отрицательных значений). */
-  readonly expenses: number;
+/** Финансовые показатели за период. */
+export interface Financials {
+  /** Доходы по причинам (только положительные суммы для предприятия). */
+  readonly incomeByReason: Readonly<Record<PostingReason, number>>;
+  /** Расходы по причинам (только положительные суммы для предприятия). */
+  readonly expenseByReason: Readonly<Record<PostingReason, number>>;
   /** Прибыль = доходы - расходы. */
   readonly profit: number;
+  /** Суммы по причинам, не входящим в SEPARATE_REASONS (доходы минус расходы). */
+  readonly byReason: Readonly<Record<string, number>>;
 }
 
-/** Склад: количества и лимиты. */
-export interface StockSnapshot {
-  /** Товар → количество на складе. */
-  readonly quantities: Readonly<Stock>;
-  /** Товар → лимит (Infinity, если лимита нет). */
-  readonly limits: Readonly<Record<string, number>>;
+/** Результат диагностики простоя для одного модуля. */
+export interface ModuleDowntime {
+  readonly moduleId: string;
+  readonly reason: DowntimeReason;
 }
 
-/** Результат отчёта предприятия. */
+/** Полный отчёт предприятия. */
 export interface EnterpriseReport {
   /** id предприятия. */
   readonly enterpriseId: string;
-  /** id счёта предприятия в книге. */
-  readonly accountId: string;
-  /** Период отчёта: [fromTick, toTick). */
+  /** Начало периода (включительно). */
   readonly fromTick: number;
+  /** Конец периода (исключительно). */
   readonly toTick: number;
-  /** Баланс счёта на момент toTick (после проводок toTick-1). */
+  /** Финансовые показатели за период. */
+  readonly financials: Financials;
+  /** Текущий баланс счёта предприятия. */
   readonly accountBalance: number;
-  /** Доходы, расходы и прибыль по причинам за период. */
-  readonly financials: ReasonAmounts;
-  /** Склад на текущий тик. */
-  readonly stock: StockSnapshot;
-  /** Мощность и простои на текущий тик. */
-  readonly power: PowerSnapshot;
+  /** Снимок склада на текущий тик: все товары, которые предприятие обрабатывает. */
+  readonly stock: Readonly<Record<string, StockSnapshot>>;
+  /** Доступная мощность на текущий тик (после drawPower). */
+  readonly availablePower: number;
+  /** Потраченное топливо на текущий тик. */
+  readonly fuelUsed: number;
+  /** Диагнозы простоя модулей производства на текущий тик. */
+  readonly downtimes: readonly ModuleDowntime[];
 }
 
 /**
- * Считает доходы и расходы по причинам проводок за период [fromTick, toTick).
- * Причины market_pay, contract_pay, energy_pay — отдельно, остальные — под "прочие".
+ * Собирает множество всех товаров, с которыми работает предприятие:
+ * текущий склад + входы и выходы всех модулей производства.
  */
-function computeFinancials(ledger: Ledger, accountId: string, fromTick: number, toTick: number): ReasonAmounts {
-  const postings = recentPostings(ledger, ledger.postings); // все проводки
+function collectAllGoods(enterprise: Enterprise): Set<string> {
+  const goods = new Set<string>(Object.keys(enterprise.stock));
+  for (const module of enterprise.modules) {
+    if (module.kind === 'production') {
+      for (const good of Object.keys(module.inputs)) goods.add(good);
+      for (const good of Object.keys(module.outputs)) goods.add(good);
+    }
+  }
+  return goods;
+}
+
+/**
+ * Вычисляет финансовые показатели за период [fromTick, toTick).
+ * Учитывает проводки, где участвует счёт предприятия.
+ */
+function computeFinancials(
+  ledger: Ledger,
+  accountId: string,
+  fromTick: number,
+  toTick: number,
+): Financials {
+  const postings = recentPostings(ledger, ledger.postings); // все проводки из журнала
+  const incomeByReason: Record<PostingReason, number> = {} as Record<PostingReason, number>;
+  const expenseByReason: Record<PostingReason, number> = {} as Record<PostingReason, number>;
   const byReason: Record<string, number> = {};
+
+  // Инициализируем нулями все известные причины
+  for (const reason of ['emission', 'trade_buy', 'trade_sell', 'trade_fee', 'tax', 'upkeep', 'market_pay', 'contract_pay', 'energy_pay'] as PostingReason[]) {
+    incomeByReason[reason] = 0;
+    expenseByReason[reason] = 0;
+  }
 
   for (const posting of postings) {
     if (posting.tick < fromTick || posting.tick >= toTick) continue;
+    if (posting.from !== accountId && posting.to !== accountId) continue;
 
-    let key: string;
-    if (SEPARATE_REASONS.includes(posting.reason)) {
-      key = posting.reason;
-    } else {
-      key = OTHER_REASON_KEY;
-    }
+    const reason = posting.reason;
+    const amount = posting.amount;
 
-    // Доход — деньги пришли на счёт предприятия, расход — ушли со счёта
-    const delta = posting.to === accountId ? posting.amount : posting.from === accountId ? -posting.amount : 0;
-    if (delta !== 0) {
-      byReason[key] = (byReason[key] ?? 0) + delta;
+    if (posting.to === accountId) {
+      // Деньги пришли на счёт предприятия — доход
+      incomeByReason[reason] = (incomeByReason[reason] ?? 0) + amount;
+    } else if (posting.from === accountId) {
+      // Деньги ушли со счёта предприятия — расход
+      expenseByReason[reason] = (expenseByReason[reason] ?? 0) + amount;
     }
   }
 
-  let income = 0;
-  let expenses = 0;
-  for (const value of Object.values(byReason)) {
-    if (value > 0) income += value;
-    else if (value < 0) expenses += -value;
+  // Считаем profit и byReason (только "прочие")
+  let totalIncome = 0;
+  let totalExpense = 0;
+
+  for (const reason of Object.keys(incomeByReason) as PostingReason[]) {
+    totalIncome += incomeByReason[reason];
   }
+  for (const reason of Object.keys(expenseByReason) as PostingReason[]) {
+    totalExpense += expenseByReason[reason];
+  }
+
+  const profit = totalIncome - totalExpense;
+
+  // byReason: агрегируем все причины, НЕ входящие в SEPARATE_REASONS, в один ключ "прочие"
+  // Значение = сумма (доходы по причине - расходы по причине) для всех таких причин
+  const separateSet = new Set(SEPARATE_REASONS);
+  let otherTotal = 0;
+  for (const reason of Object.keys(incomeByReason) as PostingReason[]) {
+    if (!separateSet.has(reason)) {
+      otherTotal += (incomeByReason[reason] ?? 0) - (expenseByReason[reason] ?? 0);
+    }
+  }
+  // На случай, если есть расходы по причине, которой нет в доходах
+  for (const reason of Object.keys(expenseByReason) as PostingReason[]) {
+    if (!separateSet.has(reason) && !(reason in incomeByReason)) {
+      otherTotal -= (expenseByReason[reason] ?? 0);
+    }
+  }
+  byReason['прочие'] = otherTotal;
 
   return {
+    incomeByReason,
+    expenseByReason,
+    profit,
     byReason,
-    income,
-    expenses,
-    profit: income - expenses,
   };
 }
 
-/** Снимок склада: количества и лимиты. */
-function computeStockSnapshot(enterprise: Enterprise): StockSnapshot {
-  const quantities: Stock = {};
-  for (const good of Object.keys(enterprise.stock)) {
-    quantities[good] = enterprise.stock[good];
-  }
-
-  // Собираем все товары, с которыми работает предприятие: склад, входы, выходы.
-  const allGoods = new Set<string>();
-  for (const good of Object.keys(enterprise.stock)) allGoods.add(good);
-  for (const module of enterprise.modules) {
-    if (module.kind === 'production') {
-      for (const good of Object.keys(module.inputs)) allGoods.add(good);
-      for (const good of Object.keys(module.outputs)) allGoods.add(good);
-    }
-  }
-
-  const limits: Record<string, number> = {};
-  for (const good of allGoods) {
-    limits[good] = storageLimit(enterprise, good);
-  }
-
-  return { quantities, limits };
-}
-
 /**
- * Диагноз простоя на копии состояния в порядке stepEnterprise:
- * 1. Мощность (drawPower + grantPower)
- * 2. Входы (hasInputs) — на складе ПОСЛЕ потребления топлива
- * 3. Место (hasRoom) — на складе ПОСЛЕ потребления топлива
- * Возвращает первый невыполненный модуль по порядку id или 'works'.
+ * Диагностирует простой модулей производства на копии состояния.
+ * Порядок: мощность -> входы -> место (как в stepEnterprise).
  */
-function diagnoseDowntime(enterprise: Enterprise, sources: readonly EnergySource[]): DowntimeKind {
-  // Копия склада для drawPower (реакторы потребляют топливо)
-  const stockCopy: Stock = {};
-  for (const good of Object.keys(enterprise.stock)) {
-    stockCopy[good] = enterprise.stock[good];
-  }
+function diagnoseDowntimes(
+  enterprise: Enterprise,
+  sources: readonly EnergySource[],
+): ModuleDowntime[] {
+  // Копия склада для симуляции
+  const stockCopy: Stock = { ...enterprise.stock };
 
+  // 1. drawPower на копии склада
   const draw = drawPower(stockCopy, sources);
 
+  // Заявки на мощность
   const requests: PowerRequest[] = [];
   for (const module of enterprise.modules) {
     if (module.kind !== 'production') continue;
@@ -154,73 +175,69 @@ function diagnoseDowntime(enterprise: Enterprise, sources: readonly EnergySource
   }
   const granted = new Set(grantPower(requests, draw.power));
 
-  const ordered = enterprise.modules
+  // Модули производства по возрастанию id
+  const productionModules = enterprise.modules
     .filter((module): module is ProductionModule => module.kind === 'production')
     .sort((a, b) => compareId(a.id, b.id));
 
-  for (const module of ordered) {
-    if (!granted.has(module.id)) return 'no_power';
-    // Проверка входов на складе ПОСЛЕ drawPower (как в stepEnterprise)
-    let hasAllInputs = true;
-    for (const good of Object.keys(module.inputs)) {
-      if ((stockCopy[good] ?? 0) < (module.inputs[good] as number)) {
-        hasAllInputs = false;
-        break;
+  const downtimes: ModuleDowntime[] = [];
+
+  for (const module of productionModules) {
+    let reason: DowntimeReason = 'works';
+
+    if (!granted.has(module.id)) {
+      reason = 'no_power';
+    } else {
+      // 2. Проверка входов на stockCopy (ПОСЛЕ drawPower)
+      let hasInputs = true;
+      for (const good of Object.keys(module.inputs)) {
+        if ((stockCopy[good] ?? 0) < (module.inputs[good] as number)) {
+          hasInputs = false;
+          break;
+        }
+      }
+      if (!hasInputs) {
+        reason = 'no_inputs';
+      } else {
+        // 3. Проверка места на stockCopy
+        let hasRoom = true;
+        for (const good of Object.keys(module.outputs)) {
+          const limit = storageLimit(enterprise, good);
+          const current = stockCopy[good] ?? 0;
+          if (limit - current < (module.outputs[good] as number)) {
+            hasRoom = false;
+            break;
+          }
+        }
+        if (!hasRoom) {
+          reason = 'no_space';
+        } else {
+          // Модуль работает — применяем производство на копии для следующих модулей
+          for (const good of Object.keys(module.inputs)) {
+            stockCopy[good] = (stockCopy[good] ?? 0) - (module.inputs[good] as number);
+          }
+          for (const good of Object.keys(module.outputs)) {
+            stockCopy[good] = (stockCopy[good] ?? 0) + (module.outputs[good] as number);
+          }
+        }
       }
     }
-    if (!hasAllInputs) return 'no_inputs';
-    // Проверка места на складе ПОСЛЕ drawPower
-    let hasRoomForOutputs = true;
-    for (const good of Object.keys(module.outputs)) {
-      const limit = storageLimit(enterprise, good);
-      const current = stockCopy[good] ?? 0;
-      if (limit - current < (module.outputs[good] as number)) {
-        hasRoomForOutputs = false;
-        break;
-      }
-    }
-    if (!hasRoomForOutputs) return 'no_space';
+
+    downtimes.push({ moduleId: module.id, reason });
   }
 
-  return 'works';
-}
-
-/**
- * Снимок мощности и диагноз простоя на текущий тик.
- * Не мутирует enterprise.stock (работает на копии для drawPower).
- */
-function computePowerSnapshot(enterprise: Enterprise, sources: readonly EnergySource[]): PowerSnapshot {
-  const stockCopy: Stock = {};
-  for (const good of Object.keys(enterprise.stock)) {
-    stockCopy[good] = enterprise.stock[good];
-  }
-
-  const draw = drawPower(stockCopy, sources);
-
-  const requests: PowerRequest[] = [];
-  for (const module of enterprise.modules) {
-    if (module.kind !== 'production') continue;
-    requests.push({ id: module.id, power: module.powerPerTick });
-  }
-  const granted = grantPower(requests, draw.power);
-  const downtime = diagnoseDowntime(enterprise, sources);
-
-  return {
-    availablePower: draw.power,
-    requests,
-    granted,
-    downtime,
-  };
+  return downtimes;
 }
 
 /**
  * Генерирует отчёт предприятия за период.
- * @param enterprise — предприятие (не мутирует)
+ *
+ * @param enterprise — предприятие
  * @param ledger — книга проводок
- * @param fromTick — включительно
- * @param toTick — исключительно
- * @param sources — источники энергии для диагноза простоя
- * @returns EnterpriseReport
+ * @param fromTick — начало периода (включительно)
+ * @param toTick — конец периода (исключительно)
+ * @param sources — источники энергии для диагностики простоя
+ * @returns отчёт предприятия
  */
 export function generateEnterpriseReport(
   enterprise: Enterprise,
@@ -230,17 +247,34 @@ export function generateEnterpriseReport(
   sources: readonly EnergySource[],
 ): EnterpriseReport {
   const financials = computeFinancials(ledger, enterprise.accountId, fromTick, toTick);
-  const stock = computeStockSnapshot(enterprise);
-  const power = computePowerSnapshot(enterprise, sources);
+  const accountBalance = balance(ledger, enterprise.accountId);
+
+  // Снимок склада: все товары, которые предприятие обрабатывает
+  const allGoods = collectAllGoods(enterprise);
+  const stock: Record<string, StockSnapshot> = {};
+  for (const good of allGoods) {
+    stock[good] = {
+      quantity: stockOf(enterprise, good),
+      limit: storageLimit(enterprise, good),
+    };
+  }
+
+  // Мощность и топливо на текущий тик (на копии, чтобы не мутировать оригинал)
+  const stockForPower: Stock = { ...enterprise.stock };
+  const draw = drawPower(stockForPower, sources);
+
+  // Диагнозы простоя
+  const downtimes = diagnoseDowntimes(enterprise, sources);
 
   return {
     enterpriseId: enterprise.id,
-    accountId: enterprise.accountId,
     fromTick,
     toTick,
-    accountBalance: balance(ledger, enterprise.accountId),
     financials,
+    accountBalance,
     stock,
-    power,
+    availablePower: draw.power,
+    fuelUsed: draw.fuelUsed,
+    downtimes,
   };
 }

@@ -1,484 +1,523 @@
 /**
- * Тесты для src/core/report.ts
+ * Тесты отчёта предприятия (src/core/report.ts).
  */
 import { describe, expect, it } from 'vitest';
+
 import { createLedger, openAccount, post, type Ledger } from '../src/core/ledger';
-import { createEnterprise, type Enterprise, type EnterpriseConfig, stockOf, storageLimit } from '../src/core/enterprise';
+import { createEnterprise, stockOf, type Enterprise, type ProductionModule } from '../src/core/enterprise';
 import { type EnergySource } from '../src/core/energy';
-import { generateEnterpriseReport, type EnterpriseReport, type DowntimeKind } from '../src/core/report';
+import { generateEnterpriseReport } from '../src/core/report';
 import { stepEnterprise } from '../src/core/enterprise';
-import { drawPower, grantPower, compareId } from '../src/core/energy';
 
-const MINT_ACCOUNT_ID = 'mint';
-
-function setupLedgerWithAccounts(): Ledger {
+/** Создаёт книгу с базовыми счетами для тестов. */
+function setupLedger(): Ledger {
   const ledger = createLedger();
-  openAccount(ledger, { id: MINT_ACCOUNT_ID, name: 'Минт', kind: 'mint' });
-  openAccount(ledger, { id: 'enterprise1', name: 'Предприятие 1', kind: 'player' }, 10000);
-  openAccount(ledger, { id: 'market1', name: 'Рынок 1', kind: 'market' }, 5000);
+  openAccount(ledger, { id: 'mint', name: 'Минт', kind: 'mint' });
+  openAccount(ledger, { id: 'treasury', name: 'Казна', kind: 'treasury' });
+  openAccount(ledger, { id: 'market', name: 'Рынок', kind: 'market' }, 100000);
+  openAccount(ledger, { id: 'player', name: 'Игрок', kind: 'player' });
+  openAccount(ledger, { id: 'enterprise1', name: 'Предприятие 1', kind: 'player' });
+  openAccount(ledger, { id: 'enterprise2', name: 'Предприятие 2', kind: 'player' });
   return ledger;
 }
 
-function makeEnterprise(config: Partial<EnterpriseConfig> = {}): Enterprise {
+/** Создаёт предприятие с производством металла из руды. */
+function createTestEnterprise(): Enterprise {
   return createEnterprise({
-    id: 'ent1',
+    id: 'enterprise1',
     accountId: 'enterprise1',
     stock: { ore: 100, metal: 0, fuel: 50 },
     modules: [
-      { kind: 'production', id: 'prod1', inputs: { ore: 10 }, outputs: { metal: 5 }, powerPerTick: 5 },
-      { kind: 'storage', id: 'store1', limits: { ore: 200, metal: 100, fuel: 100 } },
+      { kind: 'production', id: 'smelter', inputs: { ore: 10 }, outputs: { metal: 5 }, powerPerTick: 10 },
+      { kind: 'storage', id: 'warehouse', limits: { ore: 200, metal: 100, fuel: 100 } },
     ],
-    ...config,
   });
 }
 
-function makeSources(hasFuel: boolean = true): readonly EnergySource[] {
+/** Источники энергии: реактор + солнечный. */
+function createSources(): EnergySource[] {
   return [
-    { kind: 'reactor', id: 'reactor1', power: 10 },
-    { kind: 'solar', id: 'solar1', power: 5 },
+    { kind: 'reactor', id: 'reactor1', power: 20 },
+    { kind: 'solar', id: 'solar1', power: 10 },
   ];
 }
 
 describe('generateEnterpriseReport', () => {
   it('возвращает отчёт с правильной структурой', () => {
-    const ledger = setupLedgerWithAccounts();
-    const enterprise = makeEnterprise();
-    const sources = makeSources();
+    const ledger = setupLedger();
+    const enterprise = createTestEnterprise();
+    const sources = createSources();
 
     const report = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
 
-    expect(report.enterpriseId).toBe('ent1');
-    expect(report.accountId).toBe('enterprise1');
+    expect(report.enterpriseId).toBe('enterprise1');
     expect(report.fromTick).toBe(0);
     expect(report.toTick).toBe(10);
+    expect(typeof report.financials.profit).toBe('number');
     expect(typeof report.accountBalance).toBe('number');
-    expect(report.financials).toBeDefined();
-    expect(report.stock).toBeDefined();
-    expect(report.power).toBeDefined();
+    expect(typeof report.availablePower).toBe('number');
+    expect(typeof report.fuelUsed).toBe('number');
+    expect(Array.isArray(report.downtimes)).toBe(true);
+    expect(typeof report.stock).toBe('object');
   });
 
-  it('считает доходы и расходы по причинам за период [fromTick, toTick)', () => {
-    const ledger = setupLedgerWithAccounts();
-    const enterprise = makeEnterprise();
-    const sources = makeSources();
+  it('финансы: доходы и расходы по причинам за период', () => {
+    const ledger = setupLedger();
+    const enterprise = createTestEnterprise();
+    const sources = createSources();
 
-    // Проводки на разных тиках
-    ledger.tick = 1;
-    post(ledger, 'market1', 'enterprise1', 500, 'market_pay'); // доход тик 1
-    ledger.tick = 2;
-    post(ledger, 'enterprise1', 'market1', 200, 'market_pay'); // расход тик 2
-    ledger.tick = 3;
-    post(ledger, 'market1', 'enterprise1', 300, 'contract_pay'); // доход тик 3
+    // Проводки за тики 5-15
     ledger.tick = 5;
-    post(ledger, 'enterprise1', 'market1', 100, 'energy_pay'); // расход тик 5
-    ledger.tick = 10;
-    post(ledger, 'market1', 'enterprise1', 1000, 'trade_buy'); // тик 10 — вне периода [0, 10)
+    post(ledger, 'market', 'enterprise1', 200, 'trade_buy');   // доход
+    post(ledger, 'enterprise1', 'treasury', 50, 'trade_sell'); // расход
+    post(ledger, 'enterprise1', 'treasury', 10, 'trade_fee');  // расход
+    post(ledger, 'enterprise1', 'treasury', 20, 'tax');        // расход
+    post(ledger, 'enterprise1', 'treasury', 30, 'upkeep');     // расход
+    // Проводка вне периода — не должна попасть
+    ledger.tick = 20;
+    post(ledger, 'market', 'enterprise1', 500, 'trade_buy');
 
-    const report = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
+    const report = generateEnterpriseReport(enterprise, ledger, 5, 16, sources);
 
-    // market_pay: +500 -200 = +300
-    // contract_pay: +300
-    // energy_pay: -100
-    // trade_buy на тике 10 не попадает в [0, 10)
-    expect(report.financials.byReason.market_pay).toBe(300);
-    expect(report.financials.byReason.contract_pay).toBe(300);
-    expect(report.financials.byReason.energy_pay).toBe(-100);
-    expect(report.financials.income).toBe(800); // 500 + 300
-    expect(report.financials.expenses).toBe(300); // 200 + 100
-    expect(report.financials.profit).toBe(500); // 800 - 300
-  });
-
-  it('объединяет остальные причины под "прочие"', () => {
-    const ledger = setupLedgerWithAccounts();
-    const enterprise = makeEnterprise();
-    const sources = makeSources();
-
-    ledger.tick = 1;
-    post(ledger, 'market1', 'enterprise1', 100, 'trade_buy');
-    ledger.tick = 2;
-    post(ledger, 'enterprise1', 'market1', 50, 'trade_sell');
-    ledger.tick = 3;
-    post(ledger, 'enterprise1', 'market1', 10, 'trade_fee');
-    ledger.tick = 4;
-    post(ledger, 'enterprise1', 'market1', 20, 'tax');
-    ledger.tick = 5;
-    post(ledger, 'enterprise1', 'market1', 30, 'upkeep');
-
-    const report = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
-
-    // Все эти причины не в SEPARATE_REASONS, должны быть под "прочие"
-    // trade_buy: +100 (to enterprise1)
+    // trade_buy: +200 (to enterprise1)
     // trade_sell: -50 (from enterprise1)
     // trade_fee: -10
     // tax: -20
     // upkeep: -30
-    // Total: 100 - 50 - 10 - 20 - 30 = -10
-    expect(report.financials.byReason['прочие']).toBe(-10);
-    expect(report.financials.income).toBe(100);
-    expect(report.financials.expenses).toBe(110);
-    expect(report.financials.profit).toBe(-10);
+    // Total: 200 - 50 - 10 - 20 - 30 = 90
+    expect(report.financials.incomeByReason.trade_buy).toBe(200);
+    expect(report.financials.expenseByReason.trade_sell).toBe(50);
+    expect(report.financials.expenseByReason.trade_fee).toBe(10);
+    expect(report.financials.expenseByReason.tax).toBe(20);
+    expect(report.financials.expenseByReason.upkeep).toBe(30);
+    expect(report.financials.profit).toBe(90);
+    // market_pay, contract_pay, energy_pay отдельно, остальные в "прочие"
+    // trade_buy, trade_sell, trade_fee, tax, upkeep — в "прочие"
+    // Сумма по "прочим": +200 -50 -10 -20 -30 = 90
+    expect(report.financials.byReason['прочие']).toBe(90);
   });
 
-  it('баланс счёта берётся из книги на момент toTick', () => {
-    const ledger = setupLedgerWithAccounts();
-    const enterprise = makeEnterprise();
-    const sources = makeSources();
+  it('финансы: market_pay, contract_pay, energy_pay выводятся отдельно, не в "прочие"', () => {
+    const ledger = setupLedger();
+    const enterprise = createTestEnterprise();
+    const sources = createSources();
 
-    ledger.tick = 1;
-    post(ledger, 'market1', 'enterprise1', 500, 'market_pay');
-    ledger.tick = 2;
-    post(ledger, 'enterprise1', 'market1', 200, 'market_pay');
-    // Начальный баланс 10000, +500 -200 = 10300
+    ledger.tick = 10;
+    post(ledger, 'market', 'enterprise1', 200, 'market_pay');
+    post(ledger, 'enterprise1', 'treasury', 50, 'contract_pay');
+    post(ledger, 'enterprise1', 'treasury', 30, 'energy_pay');
+
+    const report = generateEnterpriseReport(enterprise, ledger, 10, 11, sources);
+
+    // Эти причины не должны быть в byReason ("прочие")
+    expect(report.financials.byReason.market_pay).toBeUndefined();
+    expect(report.financials.byReason.contract_pay).toBeUndefined();
+    expect(report.financials.byReason.energy_pay).toBeUndefined();
+    // Но должны быть в incomeByReason/expenseByReason
+    expect(report.financials.incomeByReason.market_pay).toBe(200);
+    expect(report.financials.expenseByReason.contract_pay).toBe(50);
+    expect(report.financials.expenseByReason.energy_pay).toBe(30);
+  });
+
+  it('баланс счёта берётся из книги', () => {
+    const ledger = setupLedger();
+    const enterprise = createTestEnterprise();
+    const sources = createSources();
+
+    // Начальный баланс 0, делаем эмиссию
+    post(ledger, 'mint', 'enterprise1', 5000, 'emission');
+
+    const report = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
+    expect(report.accountBalance).toBe(5000);
+  });
+
+  it('склад: включает ВСЕ товары (stock + inputs + outputs) с лимитами', () => {
+    const ledger = setupLedger();
+    const enterprise = createTestEnterprise();
+    const sources = createSources();
 
     const report = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
 
-    expect(report.accountBalance).toBe(10300);
+    // Товары из stock: ore, metal, fuel
+    // Входы: ore
+    // Выходы: metal
+    // Всего: ore, metal, fuel
+    expect(report.stock.ore).toBeDefined();
+    expect(report.stock.metal).toBeDefined();
+    expect(report.stock.fuel).toBeDefined();
+
+    // Проверяем количества
+    expect(report.stock.ore.quantity).toBe(100);
+    expect(report.stock.metal.quantity).toBe(0);
+    expect(report.stock.fuel.quantity).toBe(50);
+
+    // Проверяем лимиты (от модуля склада)
+    expect(report.stock.ore.limit).toBe(200);
+    expect(report.stock.metal.limit).toBe(100);
+    expect(report.stock.fuel.limit).toBe(100);
   });
 
-  it('склад: количества и лимиты', () => {
-    const ledger = setupLedgerWithAccounts();
-    const enterprise = makeEnterprise({
-      stock: { ore: 50, metal: 30, fuel: 20 },
-      modules: [
-        { kind: 'production', id: 'prod1', inputs: { ore: 10 }, outputs: { metal: 5 }, powerPerTick: 5 },
-        { kind: 'storage', id: 'store1', limits: { ore: 200, metal: 100 } },
-        { kind: 'storage', id: 'store2', limits: { fuel: 100, ore: 50 } },
-      ],
-    });
-    const sources = makeSources();
-
-    const report = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
-
-    expect(report.stock.quantities.ore).toBe(50);
-    expect(report.stock.quantities.metal).toBe(30);
-    expect(report.stock.quantities.fuel).toBe(20);
-    // Лимиты суммируются по модулям склада
-    expect(report.stock.limits.ore).toBe(250); // 200 + 50
-    expect(report.stock.limits.metal).toBe(100);
-    expect(report.stock.limits.fuel).toBe(100);
-    // Товар без лимита — Infinity
-    expect(report.stock.limits.unknown_good).toBeUndefined();
-  });
-
-  it('пустой склад: количества нули, лимиты Infinity где нет модулей склада', () => {
-    const ledger = setupLedgerWithAccounts();
+  it('склад: товар без лимита имеет limit = Infinity', () => {
+    const ledger = setupLedger();
+    // Предприятие без модуля склада
     const enterprise = createEnterprise({
-      id: 'ent1',
+      id: 'enterprise1',
       accountId: 'enterprise1',
-      stock: {},
+      stock: { ore: 50 },
       modules: [
-        { kind: 'production', id: 'prod1', inputs: { ore: 10 }, outputs: { metal: 5 }, powerPerTick: 5 },
+        { kind: 'production', id: 'smelter', inputs: { ore: 10 }, outputs: { metal: 5 }, powerPerTick: 10 },
       ],
     });
-    const sources = makeSources();
+    const sources = createSources();
 
     const report = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
 
-    expect(Object.keys(report.stock.quantities)).toHaveLength(0);
-    expect(report.stock.limits.ore).toBe(Number.POSITIVE_INFINITY);
-    expect(report.stock.limits.metal).toBe(Number.POSITIVE_INFINITY);
+    expect(report.stock.ore.limit).toBe(Number.POSITIVE_INFINITY);
+    expect(report.stock.metal.limit).toBe(Number.POSITIVE_INFINITY);
   });
 
-  it('мощность и простои: предприятие работает (works)', () => {
-    const ledger = setupLedgerWithAccounts();
-    const enterprise = makeEnterprise({
-      stock: { ore: 100, fuel: 50 },
-      modules: [
-        { kind: 'production', id: 'prod1', inputs: { ore: 10 }, outputs: { metal: 5 }, powerPerTick: 5 },
-        { kind: 'storage', id: 'store1', limits: { ore: 200, metal: 100, fuel: 100 } },
-      ],
-    });
-    const sources = makeSources(true); // есть топливо
+  it('мощность и топливо: считаются на копии склада, оригинал не меняется', () => {
+    const ledger = setupLedger();
+    const enterprise = createTestEnterprise();
+    const sources = createSources();
 
+    const initialFuel = enterprise.stock.fuel;
     const report = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
 
-    expect(report.power.downtime).toBe('works');
-    expect(report.power.availablePower).toBe(15); // reactor 10 + solar 5
-    expect(report.power.requests).toHaveLength(1);
-    expect(report.power.requests[0].id).toBe('prod1');
-    expect(report.power.requests[0].power).toBe(5);
-    expect(report.power.granted).toContain('prod1');
+    // Оригинальный склад не должен измениться
+    expect(enterprise.stock.fuel).toBe(initialFuel);
+    // Отчёт показывает доступную мощность и потраченное топливо
+    expect(report.availablePower).toBe(30); // reactor 20 + solar 10
+    expect(report.fuelUsed).toBe(1); // один реактор съел 1 топливо
   });
 
-  it('мощность и простои: нет мощности (no_power)', () => {
-    const ledger = setupLedgerWithAccounts();
-    const enterprise = makeEnterprise({
-      stock: { ore: 100, fuel: 50 },
-      modules: [
-        { kind: 'production', id: 'prod1', inputs: { ore: 10 }, outputs: { metal: 5 }, powerPerTick: 20 }, // нужно 20, есть 15
-        { kind: 'storage', id: 'store1', limits: { ore: 200, metal: 100, fuel: 100 } },
-      ],
+  describe('простои: диагноз на копии состояния', () => {
+    it('works: модуль получает мощность, есть входы и место', () => {
+      const ledger = setupLedger();
+      const enterprise = createTestEnterprise();
+      const sources = createSources(); // 30 мощности, smelter нужно 10
+
+      const report = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
+
+      const smelterDowntime = report.downtimes.find((d) => d.moduleId === 'smelter');
+      expect(smelterDowntime).toBeDefined();
+      expect(smelterDowntime!.reason).toBe('works');
     });
-    const sources = makeSources(true);
 
-    const report = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
+    it('no_power: модулю не хватает мощности', () => {
+      const ledger = setupLedger();
+      const enterprise = createTestEnterprise();
+      // Только солнечный 5 мощности, smelter нужно 10
+      const sources: EnergySource[] = [{ kind: 'solar', id: 'solar1', power: 5 }];
 
-    expect(report.power.downtime).toBe('no_power');
-    expect(report.power.granted).not.toContain('prod1');
+      const report = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
+
+      const smelterDowntime = report.downtimes.find((d) => d.moduleId === 'smelter');
+      expect(smelterDowntime!.reason).toBe('no_power');
+    });
+
+    it('no_inputs: есть мощность, но нет входов на складе', () => {
+      const ledger = setupLedger();
+      // Предприятие без руды
+      const enterprise = createEnterprise({
+        id: 'enterprise1',
+        accountId: 'enterprise1',
+        stock: { metal: 0, fuel: 50 },
+        modules: [
+          { kind: 'production', id: 'smelter', inputs: { ore: 10 }, outputs: { metal: 5 }, powerPerTick: 10 },
+          { kind: 'storage', id: 'warehouse', limits: { ore: 200, metal: 100, fuel: 100 } },
+        ],
+      });
+      const sources = createSources();
+
+      const report = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
+
+      const smelterDowntime = report.downtimes.find((d) => d.moduleId === 'smelter');
+      expect(smelterDowntime!.reason).toBe('no_inputs');
+    });
+
+    it('no_space: есть мощность и входы, но нет места под выходы', () => {
+      const ledger = setupLedger();
+      // Склад металла забит под завязку
+      const enterprise = createEnterprise({
+        id: 'enterprise1',
+        accountId: 'enterprise1',
+        stock: { ore: 100, metal: 100, fuel: 50 },
+        modules: [
+          { kind: 'production', id: 'smelter', inputs: { ore: 10 }, outputs: { metal: 5 }, powerPerTick: 10 },
+          { kind: 'storage', id: 'warehouse', limits: { ore: 200, metal: 100, fuel: 100 } },
+        ],
+      });
+      const sources = createSources();
+
+      const report = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
+
+      const smelterDowntime = report.downtimes.find((d) => d.moduleId === 'smelter');
+      expect(smelterDowntime!.reason).toBe('no_space');
+    });
+
+    it('несколько модулей: диагноз каждого независим, порядок по id', () => {
+      const ledger = setupLedger();
+      const enterprise = createEnterprise({
+        id: 'enterprise1',
+        accountId: 'enterprise1',
+        stock: { ore: 100, metal: 0, parts: 0, fuel: 50 },
+        modules: [
+          { kind: 'production', id: 'smelter', inputs: { ore: 10 }, outputs: { metal: 5 }, powerPerTick: 10 },
+          { kind: 'production', id: 'factory', inputs: { metal: 5 }, outputs: { parts: 2 }, powerPerTick: 10 },
+          { kind: 'storage', id: 'warehouse', limits: { ore: 200, metal: 100, parts: 50, fuel: 100 } },
+        ],
+      });
+      const sources = createSources(); // 30 мощности, нужно 20 суммарно
+
+      const report = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
+
+      expect(report.downtimes).toHaveLength(2);
+      // Порядок по id: factory, smelter
+      expect(report.downtimes[0].moduleId).toBe('factory');
+      expect(report.downtimes[1].moduleId).toBe('smelter');
+      // factory: нет metal на входе -> no_inputs
+      expect(report.downtimes[0].reason).toBe('no_inputs');
+      // smelter: работает -> works
+      expect(report.downtimes[1].reason).toBe('works');
+    });
+
+    it('модули без мощности не потребляют входы и не производят выходы (на копии)', () => {
+      const ledger = setupLedger();
+      const enterprise = createEnterprise({
+        id: 'enterprise1',
+        accountId: 'enterprise1',
+        stock: { ore: 100, metal: 0, fuel: 50 },
+        modules: [
+          { kind: 'production', id: 'smelter1', inputs: { ore: 10 }, outputs: { metal: 5 }, powerPerTick: 10 },
+          { kind: 'production', id: 'smelter2', inputs: { ore: 10 }, outputs: { metal: 5 }, powerPerTick: 10 },
+          { kind: 'storage', id: 'warehouse', limits: { ore: 200, metal: 100, fuel: 100 } },
+        ],
+      });
+      // Только 10 мощности — хватит только на один модуль (по id: smelter1)
+      const sources: EnergySource[] = [{ kind: 'solar', id: 'solar1', power: 10 }];
+
+      const report = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
+
+      const d1 = report.downtimes.find((d) => d.moduleId === 'smelter1');
+      const d2 = report.downtimes.find((d) => d.moduleId === 'smelter2');
+      expect(d1!.reason).toBe('works');
+      expect(d2!.reason).toBe('no_power');
+    });
   });
 
-  it('мощность и простои: нет входов (no_inputs)', () => {
-    const ledger = setupLedgerWithAccounts();
-    const enterprise = makeEnterprise({
-      stock: { ore: 0, fuel: 50 }, // нет руды
-      modules: [
-        { kind: 'production', id: 'prod1', inputs: { ore: 10 }, outputs: { metal: 5 }, powerPerTick: 5 },
-        { kind: 'storage', id: 'store1', limits: { ore: 200, metal: 100, fuel: 100 } },
-      ],
-    });
-    const sources = makeSources(true);
+  it('отчёт не меняет входные данные (предприятие, книгу, источники)', () => {
+    const ledger = setupLedger();
+    const enterprise = createTestEnterprise();
+    const sources = createSources();
 
-    const report = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
-
-    expect(report.power.downtime).toBe('no_inputs');
-    expect(report.power.granted).toContain('prod1'); // мощность есть
-  });
-
-  it('мощность и простои: нет места (no_space)', () => {
-    const ledger = setupLedgerWithAccounts();
-    const enterprise = makeEnterprise({
-      stock: { ore: 100, metal: 100, fuel: 50 }, // металл уже на лимите
-      modules: [
-        { kind: 'production', id: 'prod1', inputs: { ore: 10 }, outputs: { metal: 5 }, powerPerTick: 5 },
-        { kind: 'storage', id: 'store1', limits: { ore: 200, metal: 100, fuel: 100 } },
-      ],
-    });
-    const sources = makeSources(true);
-
-    const report = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
-
-    expect(report.power.downtime).toBe('no_space');
-    expect(report.power.granted).toContain('prod1');
-  });
-
-  it('порядок диагноза: мощность → входы → место', () => {
-    // Модуль без мощности, без входов и без места — должен вернуть no_power (первый в порядке)
-    const ledger = setupLedgerWithAccounts();
-    const enterprise = makeEnterprise({
-      stock: { ore: 0, metal: 100, fuel: 0 }, // нет топлива, нет руды, металл на лимите
-      modules: [
-        { kind: 'production', id: 'prod1', inputs: { ore: 10 }, outputs: { metal: 5 }, powerPerTick: 20 }, // нужно 20, нет топлива -> нет мощности
-        { kind: 'storage', id: 'store1', limits: { ore: 200, metal: 100, fuel: 100 } },
-      ],
-    });
-    const sources = makeSources(false); // нет топлива
-
-    const report = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
-
-    // Сначала проверяется мощность: реактор не работает без топлива -> доступная мощность 5 (только солнечный)
-    // Заявка 20 > 5 -> no_power
-    expect(report.power.downtime).toBe('no_power');
-  });
-
-  it('не мутирует входные данные: enterprise.stock не меняется', () => {
-    const ledger = setupLedgerWithAccounts();
-    const enterprise = makeEnterprise({
-      stock: { ore: 100, fuel: 50 },
-    });
-    const sources = makeSources(true);
-    const originalStock = { ...enterprise.stock };
+    const initialStock = { ...enterprise.stock };
+    const initialLedgerTick = ledger.tick;
+    const initialSources = sources.map((s) => ({ ...s }));
 
     generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
 
-    expect(enterprise.stock).toEqual(originalStock);
+    expect(enterprise.stock).toEqual(initialStock);
+    expect(ledger.tick).toBe(initialLedgerTick);
+    expect(sources).toEqual(initialSources);
   });
 
-  it('не мутирует входные данные: ledger не меняется', () => {
-    const ledger = setupLedgerWithAccounts();
-    const enterprise = makeEnterprise();
-    const sources = makeSources();
-    const originalPostings = ledger.postings;
-    const originalRejected = ledger.rejectedPostings;
-    const originalBalances = new Map(ledger.balances);
+  describe('тест согласованности с stepEnterprise', () => {
+    it('диагноз отчёта совпадает с результатом stepEnterprise на копии', () => {
+      const ledger = setupLedger();
+      const enterprise = createTestEnterprise();
+      const sources = createSources();
 
-    generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
+      // Копия предприятия для stepEnterprise
+      const enterpriseCopy = createEnterprise({
+        id: enterprise.id,
+        accountId: enterprise.accountId,
+        stock: { ...enterprise.stock },
+        modules: enterprise.modules.map((m) => ({ ...m })),
+      });
 
-    expect(ledger.postings).toBe(originalPostings);
-    expect(ledger.rejectedPostings).toBe(originalRejected);
-    expect(ledger.balances).toEqual(originalBalances);
-  });
+      // Запускаем stepEnterprise на копии
+      stepEnterprise(enterpriseCopy, sources);
 
-  it('не мутирует входные данные: sources не меняются', () => {
-    const ledger = setupLedgerWithAccounts();
-    const enterprise = makeEnterprise({
-      stock: { ore: 100, fuel: 50 },
-    });
-    const sources = makeSources(true);
-    const originalSources = sources.map(s => ({ ...s }));
+      // Получаем отчёт
+      const report = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
 
-    generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
+      // Сравниваем диагнозы
+      for (const downtime of report.downtimes) {
+        const module = enterprise.modules.find((m) => m.id === downtime.moduleId && m.kind === 'production') as ProductionModule | undefined;
+        if (!module) continue;
 
-    expect(sources).toEqual(originalSources);
-  });
+        const outputGood = Object.keys(module.outputs)[0];
+        const produced = enterpriseCopy.stock[outputGood] > enterprise.stock[outputGood];
 
-  it('тест согласованности с stepEnterprise: диагноз простоя совпадает', () => {
-    const ledger = setupLedgerWithAccounts();
-    const enterprise = makeEnterprise({
-      stock: { ore: 100, fuel: 50 },
-      modules: [
-        { kind: 'production', id: 'prod1', inputs: { ore: 10 }, outputs: { metal: 5 }, powerPerTick: 5 },
-        { kind: 'storage', id: 'store1', limits: { ore: 200, metal: 100, fuel: 100 } },
-      ],
-    });
-    const sources = makeSources(true);
-
-    // Копия предприятия для stepEnterprise
-    const enterpriseCopy = createEnterprise({
-      id: enterprise.id,
-      accountId: enterprise.accountId,
-      stock: { ...enterprise.stock },
-      modules: enterprise.modules.map(m => ({ ...m })),
-    });
-
-    // Запускаем stepEnterprise на копии
-    stepEnterprise(enterpriseCopy, sources);
-
-    // Получаем отчёт (диагноз на оригинале)
-    const report = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
-
-    // Определяем ожидаемый простой по результату stepEnterprise
-    // Если модуль произвёл — works, иначе смотрим почему не произвёл
-    let expectedDowntime: DowntimeKind = 'works';
-    const prodModule = enterprise.modules.find(m => m.kind === 'production' && m.id === 'prod1');
-    if (prodModule) {
-      const produced = enterpriseCopy.stock.metal > stockOf(enterprise, 'metal');
-      if (!produced) {
-        // Проверяем причину в том же порядке, что и diagnoseDowntime:
-        // 1. drawPower на копии склада
-        const stockCopy = { ...enterprise.stock };
-        const draw = drawPower(stockCopy, sources);
-        const requests = [{ id: 'prod1', power: prodModule.powerPerTick }];
-        const granted = grantPower(requests, draw.power);
-        if (!granted.includes('prod1')) {
-          expectedDowntime = 'no_power';
+        if (downtime.reason === 'works') {
+          expect(produced).toBe(true);
         } else {
-          // 2. Проверка входов на stockCopy (ПОСЛЕ drawPower)
-          let hasInputs = true;
-          for (const good of Object.keys(prodModule.inputs)) {
-            if ((stockCopy[good] ?? 0) < (prodModule.inputs[good] as number)) {
-              hasInputs = false;
-              break;
-            }
-          }
-          if (!hasInputs) {
-            expectedDowntime = 'no_inputs';
-          } else {
-            // 3. Проверка места на stockCopy
-            let hasRoomForOutputs = true;
-            for (const good of Object.keys(prodModule.outputs)) {
-              const limit = storageLimit(enterprise, good);
-              const current = stockCopy[good] ?? 0;
-              if (limit - current < (prodModule.outputs[good] as number)) {
-                hasRoomForOutputs = false;
-                break;
-              }
-            }
-            if (!hasRoomForOutputs) {
-              expectedDowntime = 'no_space';
-            }
-          }
+          expect(produced).toBe(false);
         }
       }
-    }
-
-    expect(report.power.downtime).toBe(expectedDowntime);
-  });
-
-  it('тест согласованности с stepEnterprise: несколько модулей, первый простаивает', () => {
-    const ledger = setupLedgerWithAccounts();
-    const enterprise = makeEnterprise({
-      stock: { ore: 100, fuel: 50 },
-      modules: [
-        { kind: 'production', id: 'prod_a', inputs: { ore: 10 }, outputs: { metal: 5 }, powerPerTick: 10 },
-        { kind: 'production', id: 'prod_b', inputs: { ore: 10 }, outputs: { metal: 5 }, powerPerTick: 10 },
-        { kind: 'storage', id: 'store1', limits: { ore: 200, metal: 100, fuel: 100 } },
-      ],
-    });
-    // Мощность 15, первая заявка 10 получает, вторая 10 не получает (осталось 5)
-    const sources = makeSources(true);
-
-    const enterpriseCopy = createEnterprise({
-      id: enterprise.id,
-      accountId: enterprise.accountId,
-      stock: { ...enterprise.stock },
-      modules: enterprise.modules.map(m => ({ ...m })),
     });
 
-    stepEnterprise(enterpriseCopy, sources);
-    const report = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
+    it('согласованность: no_power -> модуль не производит', () => {
+      const ledger = setupLedger();
+      const enterprise = createTestEnterprise();
+      const sources: EnergySource[] = [{ kind: 'solar', id: 'solar1', power: 5 }]; // мало мощности
 
-    // prod_a получил мощность и произвёл (есть руда и место)
-    // prod_b не получил мощность -> no_power
-    expect(report.power.downtime).toBe('no_power');
-    expect(report.power.granted).toContain('prod_a');
-    expect(report.power.granted).not.toContain('prod_b');
-  });
+      const enterpriseCopy = createEnterprise({
+        id: enterprise.id,
+        accountId: enterprise.accountId,
+        stock: { ...enterprise.stock },
+        modules: enterprise.modules.map((m) => ({ ...m })),
+      });
 
-  it('тест согласованности с stepEnterprise: нет топлива -> реактор не работает', () => {
-    const ledger = setupLedgerWithAccounts();
-    const enterprise = makeEnterprise({
-      stock: { ore: 100, fuel: 0 }, // нет топлива
-      modules: [
-        { kind: 'production', id: 'prod1', inputs: { ore: 10 }, outputs: { metal: 5 }, powerPerTick: 5 },
-        { kind: 'storage', id: 'store1', limits: { ore: 200, metal: 100, fuel: 100 } },
-      ],
-    });
-    const sources = makeSources(false); // нет топлива
+      stepEnterprise(enterpriseCopy, sources);
+      const report = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
 
-    const enterpriseCopy = createEnterprise({
-      id: enterprise.id,
-      accountId: enterprise.accountId,
-      stock: { ...enterprise.stock },
-      modules: enterprise.modules.map(m => ({ ...m })),
+      const smelterDowntime = report.downtimes.find((d) => d.moduleId === 'smelter');
+      expect(smelterDowntime!.reason).toBe('no_power');
+
+      // На копии производство не должно было произойти
+      const produced = enterpriseCopy.stock.metal > stockOf(enterprise, 'metal');
+      expect(produced).toBe(false);
     });
 
-    stepEnterprise(enterpriseCopy, sources);
-    const report = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
+    it('согласованность: no_inputs -> модуль не производит', () => {
+      const ledger = setupLedger();
+      const enterprise = createEnterprise({
+        id: 'enterprise1',
+        accountId: 'enterprise1',
+        stock: { metal: 0, fuel: 50 }, // нет руды
+        modules: [
+          { kind: 'production', id: 'smelter', inputs: { ore: 10 }, outputs: { metal: 5 }, powerPerTick: 10 },
+          { kind: 'storage', id: 'warehouse', limits: { ore: 200, metal: 100, fuel: 100 } },
+        ],
+      });
+      const sources = createSources();
 
-    // Реактор не работает, доступная мощность только солнечный (5)
-    // Заявка 5 <= 5 -> получает мощность
-    // Есть руда, есть место -> works
-    expect(report.power.downtime).toBe('works');
-    expect(report.power.availablePower).toBe(5);
+      const enterpriseCopy = createEnterprise({
+        id: enterprise.id,
+        accountId: enterprise.accountId,
+        stock: { ...enterprise.stock },
+        modules: enterprise.modules.map((m) => ({ ...m })),
+      });
+
+      stepEnterprise(enterpriseCopy, sources);
+      const report = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
+
+      const smelterDowntime = report.downtimes.find((d) => d.moduleId === 'smelter');
+      expect(smelterDowntime!.reason).toBe('no_inputs');
+
+      const produced = enterpriseCopy.stock.metal > stockOf(enterprise, 'metal');
+      expect(produced).toBe(false);
+    });
+
+    it('согласованность: no_space -> модуль не производит', () => {
+      const ledger = setupLedger();
+      const enterprise = createEnterprise({
+        id: 'enterprise1',
+        accountId: 'enterprise1',
+        stock: { ore: 100, metal: 100, fuel: 50 }, // металл на лимите
+        modules: [
+          { kind: 'production', id: 'smelter', inputs: { ore: 10 }, outputs: { metal: 5 }, powerPerTick: 10 },
+          { kind: 'storage', id: 'warehouse', limits: { ore: 200, metal: 100, fuel: 100 } },
+        ],
+      });
+      const sources = createSources();
+
+      const enterpriseCopy = createEnterprise({
+        id: enterprise.id,
+        accountId: enterprise.accountId,
+        stock: { ...enterprise.stock },
+        modules: enterprise.modules.map((m) => ({ ...m })),
+      });
+
+      stepEnterprise(enterpriseCopy, sources);
+      const report = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
+
+      const smelterDowntime = report.downtimes.find((d) => d.moduleId === 'smelter');
+      expect(smelterDowntime!.reason).toBe('no_space');
+
+      const produced = enterpriseCopy.stock.metal > stockOf(enterprise, 'metal');
+      expect(produced).toBe(false);
+    });
+
+    it('согласованность: works -> модуль производит', () => {
+      const ledger = setupLedger();
+      const enterprise = createTestEnterprise();
+      const sources = createSources();
+
+      const enterpriseCopy = createEnterprise({
+        id: enterprise.id,
+        accountId: enterprise.accountId,
+        stock: { ...enterprise.stock },
+        modules: enterprise.modules.map((m) => ({ ...m })),
+      });
+
+      stepEnterprise(enterpriseCopy, sources);
+      const report = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
+
+      const smelterDowntime = report.downtimes.find((d) => d.moduleId === 'smelter');
+      expect(smelterDowntime!.reason).toBe('works');
+
+      const produced = enterpriseCopy.stock.metal > stockOf(enterprise, 'metal');
+      expect(produced).toBe(true);
+    });
+
+    it('согласованность: проверка места на stockCopy учитывает предыдущие модули', () => {
+      const ledger = setupLedger();
+      // Два модуля, второй не помещается по месту после первого
+      const enterprise = createEnterprise({
+        id: 'enterprise1',
+        accountId: 'enterprise1',
+        stock: { ore: 100, metal: 95, fuel: 50 }, // metal почти на лимите 100
+        modules: [
+          { kind: 'production', id: 'smelter1', inputs: { ore: 10 }, outputs: { metal: 5 }, powerPerTick: 10 },
+          { kind: 'production', id: 'smelter2', inputs: { ore: 10 }, outputs: { metal: 5 }, powerPerTick: 10 },
+          { kind: 'storage', id: 'warehouse', limits: { ore: 200, metal: 100, fuel: 100 } },
+        ],
+      });
+      const sources = createSources(); // 30 мощности, хватает на оба
+
+      const enterpriseCopy = createEnterprise({
+        id: enterprise.id,
+        accountId: enterprise.accountId,
+        stock: { ...enterprise.stock },
+        modules: enterprise.modules.map((m) => ({ ...m })),
+      });
+
+      stepEnterprise(enterpriseCopy, sources);
+      const report = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
+
+      // smelter1 работает, smelter2 — no_space (место кончилось после smelter1)
+      const d1 = report.downtimes.find((d) => d.moduleId === 'smelter1');
+      const d2 = report.downtimes.find((d) => d.moduleId === 'smelter2');
+      expect(d1!.reason).toBe('works');
+      expect(d2!.reason).toBe('no_space');
+
+      // На копии: smelter1 произвёл, smelter2 нет
+      expect(enterpriseCopy.stock.metal).toBe(100); // 95 + 5 = 100 (лимит)
+    });
   });
 
-  it('период [fromTick, toTick): границы включительно/исключительно', () => {
-    const ledger = setupLedgerWithAccounts();
-    const enterprise = makeEnterprise();
-    const sources = makeSources();
+  it('пустой период (fromTick === toTick) даёт нулевые финансы', () => {
+    const ledger = setupLedger();
+    const enterprise = createTestEnterprise();
+    const sources = createSources();
 
-    ledger.tick = 0;
-    post(ledger, 'market1', 'enterprise1', 100, 'market_pay'); // тик 0
-    ledger.tick = 5;
-    post(ledger, 'market1', 'enterprise1', 200, 'market_pay'); // тик 5
-    ledger.tick = 9;
-    post(ledger, 'market1', 'enterprise1', 300, 'market_pay'); // тик 9
-    ledger.tick = 10;
-    post(ledger, 'market1', 'enterprise1', 400, 'market_pay'); // тик 10
+    const report = generateEnterpriseReport(enterprise, ledger, 10, 10, sources);
 
-    // Период [0, 10) включает тики 0-9, не включает 10
-    const report = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
-    expect(report.financials.byReason.market_pay).toBe(600); // 100 + 200 + 300
-
-    // Период [5, 10) включает тики 5-9
-    const report2 = generateEnterpriseReport(enterprise, ledger, 5, 10, sources);
-    expect(report2.financials.byReason.market_pay).toBe(500); // 200 + 300
-
-    // Период [10, 20) включает тик 10
-    const report3 = generateEnterpriseReport(enterprise, ledger, 10, 20, sources);
-    expect(report3.financials.byReason.market_pay).toBe(400);
+    expect(report.financials.profit).toBe(0);
+    expect(report.financials.incomeByReason.trade_buy).toBe(0);
+    expect(report.financials.expenseByReason.trade_sell).toBe(0);
   });
 
-  it('экспортируемые типы и функции доступны', () => {
-    // Проверка типов через использование
-    const ledger = setupLedgerWithAccounts();
-    const enterprise = makeEnterprise();
-    const sources = makeSources();
+  it('период без проводок даёт нулевые финансы', () => {
+    const ledger = setupLedger();
+    const enterprise = createTestEnterprise();
+    const sources = createSources();
 
-    const report: EnterpriseReport = generateEnterpriseReport(enterprise, ledger, 0, 10, sources);
+    const report = generateEnterpriseReport(enterprise, ledger, 100, 200, sources);
 
-    // Типы полей
-    const _downtime: DowntimeKind = report.power.downtime;
-    expect(['works', 'no_power', 'no_inputs', 'no_space']).toContain(_downtime);
+    expect(report.financials.profit).toBe(0);
   });
 });

@@ -33,7 +33,7 @@ import {
 } from './enterprise';
 import { createMarket, stepMarket, type GoodConfig, type Order } from './market';
 import { stepContracts } from './contracts';
-import type { ActionWorld } from './action';
+import { type BotPolicy, validatePolicy, type BotWorld } from './policy';
 
 /** Начальный счёт сценария: открывается эмиссией из mint. */
 export interface Stage2AccountConfig {
@@ -48,6 +48,8 @@ export interface Stage2AccountConfig {
 export interface Stage2EnterpriseConfig extends EnterpriseConfig {
   /** Источники энергии на тик; не задано — предприятие без энергии. */
   readonly sources?: readonly EnergySource[];
+  /** Политика бота для этого предприятия; не задано — предприятие не бот. */
+  readonly policy?: BotPolicy;
 }
 
 /** Данные сценария этапа 2: ядро плюс товары, счета и предприятия. */
@@ -60,8 +62,9 @@ export interface Stage2Scenario extends CoreScenario {
 /**
  * Мир этапа 2. Совместим с ActionWorld из action.ts: любое изменение
  * состояния снаружи шага идёт только через applyAction.
+ * Расширяет BotWorld для политик ботов.
  */
-export interface Stage2World extends ActionWorld {
+export interface Stage2World extends BotWorld {
   /** Источники энергии по id предприятия. */
   readonly sources: ReadonlyMap<string, readonly EnergySource[]>;
 }
@@ -70,6 +73,7 @@ export interface Stage2World extends ActionWorld {
  * Создаёт мир этапа 2 из сценария.
  * Открывает счёт mint, затем счета сценария (эмиссией), создаёт рынок и
  * предприятия. Контракты и заявки в сценарии не создаёт: их вносят действия.
+ * Собирает политики ботов из предприятий с policy, валидирует их.
  */
 export function createStage2World(scenario: Stage2Scenario, seed: number): Stage2World {
   const world = createWorld(scenario, seed);
@@ -96,6 +100,9 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
   const sources = new Map<string, readonly EnergySource[]>();
   const enterprises: Enterprise[] = [];
   const seenEnterprises = new Set<string>();
+  const policies = new Map<string, BotPolicy>();
+
+  const goodIds = scenario.goods.map((g) => g.id);
 
   for (const config of scenario.enterprises) {
     if (seenEnterprises.has(config.id)) {
@@ -104,8 +111,7 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
     seenEnterprises.add(config.id);
     if (!world.ledger.accounts.has(config.accountId)) {
       throw new Error(
-        `stage2: у предприятия "${config.id}" нет счёта "${config.accountId}"`,
-      );
+        `stage2: у предприятия "${config.id}" нет счёта "${config.accountId}"`,      );
     }
     enterprises.push(
       createEnterprise({
@@ -116,6 +122,11 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
       }),
     );
     sources.set(config.id, (config.sources ?? []).slice());
+
+    if (config.policy) {
+      validatePolicy(config.id, config.policy, goodIds);
+      policies.set(config.id, config.policy);
+    }
   }
 
   return {
@@ -124,7 +135,8 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
     enterprises,
     contracts: [],
     sources,
-  };
+    policies,
+  } as Stage2World;
 }
 
 /**
@@ -216,7 +228,6 @@ export function stage2CanonicalState(world: Stage2World): string {
       c.quantityPerPeriod,
       c.pricePerUnit,
       c.period,
-      c.paymentCount,
       c.nextPaymentTick,
       c.paymentsMade,
       c.consecutiveMisses,
@@ -229,3 +240,6 @@ export function stage2CanonicalState(world: Stage2World): string {
 export function stage2StateHash(world: Stage2World): string {
   return fnv1a(stage2CanonicalState(world));
 }
+
+// Re-export stepBots from policy for convenience
+export { stepBots } from './policy';

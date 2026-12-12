@@ -1,35 +1,31 @@
 # STATE — Этап 2
 
-## Текущая фаза
-**Подготовка базы** — PR с решениями архитектора и ТЗ в sandbox-1.
+## Ветки (источник правды — git)
+- main: 10dc4d1 (не менялся с 2026-12-11)
+- backup-pre-stage2: ветка от main (существует)
+- sandbox-1: head меняется, см. git; после PR #27 — 0628e1d + коммиты docs
 
-## Готово
-- [x] Решения архитектора (8 пунктов) в stage2-core.md
-- [x] ROADMAP.md, QUESTIONS.md, BLOCKERS.md, journal.md, STATE.md
-- [x] queue.md обновлён
-- [x] ТЗ: 3p-layers.md, 3b-market.md, 3c-contracts.md, 3d-enterprise-report.md, 3h-action-entry.md
+## Слито в sandbox-1 (squash)
+- 3p layers, 3b market (#21), 3c contracts (#20), 3d report (#22), 3h action (#23), 3e stage2 (#24)
+- check:invariants (#26): tests/invariants.test.ts, инварианты после каждого тика, миры a/b параллельно
+- 3f (#27): data/scenarios/stage2.json под реальный Stage2Scenario (goods, accounts[], enterprises[]; контракты только через actions)
+
+## Факты ядра
+- Тик этапа 2: stepEnterprise → stepContracts → stepMarket (src/core/stage2.ts)
+- Единый вход действий: src/core/action.ts (applyAction: placeOrder, createContract)
+- Деньги: целые в сотых долях, только проводки книги, сумма балансов 0; причины — POSTING_REASONS
+- Детерминизм: по seed + id + тик; в src/core нет document/window/localStorage/Date.now/Math.random
+- Эталон прототипа: sim --seed 42 --ticks 10000 --scenario prototype-market → stateHash e330a76c, балансы 0
+- Эталон stage2 (после 3f): createStage2World от data/scenarios/stage2.json, seed 42, тик 0 → stateHash 7f18f2ed
+- Тестов на sandbox-1: 149 (после #26), 12 файлов
 
 ## В работе
-- [ ] PR #16 → sandbox-1 (architect decisions + ТЗ)
-- [ ] PR #17 → sandbox-1 (3p: layers.test.ts)
+- 3g bench (PR #33): --enterprises 50, buildBenchScenario, reports/bench.md; ожидаются перегенерация отчёта и двое проверяющих
 
-## Очередь (ROADMAP)
-1. 3p — layers.test.ts
-2. 3b — market.ts
-3. 3c — contracts.ts
-4. 3d — report.ts
-5. 3h — action.ts
-6. 3e — stage2.ts
-7. check:invariants
-8. 3f — stage2.json
-9. 3g — bench 50 enterprises
-10. vite/vitest (отложено)
-
-## Ветки
-- main: 10dc4d1 (зелёный)
-- sandbox-1: f2741a7 (база для этапа 2)
-- task-3a2-architect-decisions-v2: новая ветка для PR
-- task-3p-layers-test: PR #17
+## Долг
+- Дежурная проверка головы sandbox-1 ещё не проводилась (нужна до переноса в main)
+- docs/MAP.md, обновление vite/vitest, покрытие границ, черновики механик (кредиты → акции) — не начаты
+- Вывод src/prototype — отдельной задачей с пометкой ВОРОТА
 
 ---
-*Обновляется при смене фазы*
+*Обновлено: 2026-12-12*

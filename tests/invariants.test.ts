@@ -22,51 +22,69 @@ const a = createPrototypeWorld(scenario, 42);
 const b = createPrototypeWorld(scenario, 42);
 const other = createPrototypeWorld(scenario, 43);
 
+function assertInvariants(world: ReturnType<typeof createPrototypeWorld>): void {
+  // Баланс книги всегда 0
+  expect(totalMoney(world.ledger)).toBe(0);
+
+  // Нет NaN/Infinity в балансах книги
+  for (const value of world.ledger.balances.values()) {
+    expect(Number.isFinite(value)).toBe(true);
+  }
+
+  // Нет NaN/Infinity в числовом состоянии рынков
+  for (const market of world.markets) {
+    expect(Number.isFinite(market.stock)).toBe(true);
+    expect(Number.isFinite(market.price)).toBe(true);
+    expect(Number.isFinite(market.producedLastTick)).toBe(true);
+    expect(Number.isFinite(market.deliveredLastTick)).toBe(true);
+    expect(Number.isFinite(market.soldLastTick)).toBe(true);
+    expect(Number.isFinite(market.unmetLastTick)).toBe(true);
+    expect(Number.isFinite(market.totalSold)).toBe(true);
+    expect(Number.isFinite(market.totalUnmet)).toBe(true);
+    expect(Number.isFinite(market.capacity)).toBe(true);
+  }
+
+  // Нет NaN/Infinity в числовом состоянии кораблей
+  for (const ship of world.ships) {
+    expect(Number.isFinite(ship.cargo)).toBe(true);
+    expect(Number.isFinite(ship.cargoCost)).toBe(true);
+    expect(Number.isFinite(ship.profit)).toBe(true);
+    expect(Number.isFinite(ship.eta)).toBe(true);
+    expect(Number.isFinite(ship.trades)).toBe(true);
+  }
+
+  // Нет NaN/Infinity в состоянии RNG
+  expect(Number.isFinite(world.rng.state)).toBe(true);
+
+  // Нет отрицательных остатков на рынках
+  for (const market of world.markets) {
+    expect(market.stock).toBeGreaterThanOrEqual(0);
+    expect(market.capacity).toBeGreaterThanOrEqual(market.stock);
+  }
+
+  // Нет отрицательных грузов у кораблей
+  for (const ship of world.ships) {
+    expect(ship.cargo).toBeGreaterThanOrEqual(0);
+  }
+
+  // Причины проводок из справочника POSTING_REASONS (журнал текущего состояния)
+  const postings = recentPostings(world.ledger);
+  for (const posting of postings) {
+    expect(POSTING_REASONS).toContain(posting.reason);
+  }
+}
+
 for (let tick = 0; tick < TICKS; tick += 1) {
   stepPrototype(a);
   stepPrototype(b);
   stepPrototype(other);
+
+  // Утверждаем инварианты для a и b параллельно после каждого тика
+  assertInvariants(a);
+  assertInvariants(b);
 }
 
 describe('инварианты: prototype-market', () => {
-  it('баланс книги всегда 0', () => {
-    expect(totalMoney(a.ledger)).toBe(0);
-  });
-
-  it('нет NaN/Infinity в балансах книги', () => {
-    for (const value of a.ledger.balances.values()) {
-      expect(Number.isFinite(value)).toBe(true);
-    }
-  });
-
-  it('нет NaN/Infinity в числовом состоянии рынков', () => {
-    for (const market of a.markets) {
-      expect(Number.isFinite(market.stock)).toBe(true);
-      expect(Number.isFinite(market.price)).toBe(true);
-      expect(Number.isFinite(market.producedLastTick)).toBe(true);
-      expect(Number.isFinite(market.deliveredLastTick)).toBe(true);
-      expect(Number.isFinite(market.soldLastTick)).toBe(true);
-      expect(Number.isFinite(market.unmetLastTick)).toBe(true);
-      expect(Number.isFinite(market.totalSold)).toBe(true);
-      expect(Number.isFinite(market.totalUnmet)).toBe(true);
-      expect(Number.isFinite(market.capacity)).toBe(true);
-    }
-  });
-
-  it('нет NaN/Infinity в числовом состоянии кораблей', () => {
-    for (const ship of a.ships) {
-      expect(Number.isFinite(ship.cargo)).toBe(true);
-      expect(Number.isFinite(ship.cargoCost)).toBe(true);
-      expect(Number.isFinite(ship.profit)).toBe(true);
-      expect(Number.isFinite(ship.eta)).toBe(true);
-      expect(Number.isFinite(ship.trades)).toBe(true);
-    }
-  });
-
-  it('нет NaN/Infinity в состоянии RNG', () => {
-    expect(Number.isFinite(a.rng.state)).toBe(true);
-  });
-
   it('детерминизм: одинаковый seed даёт одинаковый stateHash', () => {
     expect(prototypeStateHash(a)).toBe(prototypeStateHash(b));
   });
@@ -77,25 +95,5 @@ describe('инварианты: prototype-market', () => {
 
   it('детерминизм: финальный canonicalState байт-идентичен', () => {
     expect(prototypeCanonicalState(a)).toBe(prototypeCanonicalState(b));
-  });
-
-  it('нет отрицательных остатков на рынках', () => {
-    for (const market of a.markets) {
-      expect(market.stock).toBeGreaterThanOrEqual(0);
-      expect(market.capacity).toBeGreaterThanOrEqual(market.stock);
-    }
-  });
-
-  it('нет отрицательных грузов у кораблей', () => {
-    for (const ship of a.ships) {
-      expect(ship.cargo).toBeGreaterThanOrEqual(0);
-    }
-  });
-
-  it('причины проводок из справочника POSTING_REASONS', () => {
-    const postings = recentPostings(a.ledger);
-    for (const posting of postings) {
-      expect(POSTING_REASONS).toContain(posting.reason);
-    }
   });
 });

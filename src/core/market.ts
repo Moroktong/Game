@@ -159,7 +159,8 @@ function tryExecuteTrade(
   if (balance(ledger, buyerAccount) < cost) return false;
 
   // Проверка товара у продавца
-  if (stockOf(seller, good) < quantity) return false;
+  const sellerStock = stockOf(seller, good);
+  if (sellerStock < quantity) return false;
 
   // Проверка места на складе у покупателя
   const buyerLimit = storageLimit(buyer, good);
@@ -169,11 +170,10 @@ function tryExecuteTrade(
   // Все проверки пройдены — выполняем атомарно
   // 1. Проводка: деньги от покупателя к продавцу
   const posted = post(ledger, buyerAccount, sellerAccount, cost, 'market_pay');
-  if (!posted) return false; // Не должно случиться, но на всякий случай
+  if (!posted) return false;
 
   // 2. Передача товара: списываем у продавца, зачисляем покупателю
-  seller.stock[good] = buyerStock + quantity; // Wait, this is wrong
-  seller.stock[good] = stockOf(seller, good) - quantity;
+  seller.stock[good] = sellerStock - quantity;
   buyer.stock[good] = buyerStock + quantity;
 
   return true;
@@ -266,22 +266,7 @@ export function stepMarket(
   }
 
   // Пересчёт цен для следующего тика
-  for (const [good, config] of market.goods) {
-    const buyers = buyByGood.get(good) ?? [];
-    const sellers = sellByGood.get(good) ?? [];
-
-    let demand = 0;
-    for (const b of buyers) demand += b.quantity; // Wait, this is remaining quantity, not original
-    // Need to use original order quantities for price calculation
-    // Let me fix: we need to track original quantities
-  }
-
-  // Actually, the spec says: спрос = сумма заявок покупки (в количестве товара),
-  // предложение = сумма заявок продажи (в количестве товара).
-  // This means the ORIGINAL order quantities, not what was actually traded.
-  // So we should calculate from the original orders.
-
-  // Let me redo the price calculation using original orders
+  // Спрос = сумма исходных заявок покупки, предложение = сумма исходных заявок продажи
   for (const [good, config] of market.goods) {
     let demand = 0;
     for (const order of market.buyOrders) {

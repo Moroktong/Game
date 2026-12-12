@@ -3,7 +3,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { createLedger, openAccount, post, type Ledger } from '../src/core/ledger';
-import { createEnterprise, type Enterprise, type EnterpriseConfig } from '../src/core/enterprise';
+import { createEnterprise, type Enterprise, type EnterpriseConfig, stockOf, storageLimit } from '../src/core/enterprise';
 import { type EnergySource } from '../src/core/energy';
 import { generateEnterpriseReport, type EnterpriseReport, type DowntimeKind } from '../src/core/report';
 import { stepEnterprise } from '../src/core/enterprise';
@@ -341,7 +341,7 @@ describe('generateEnterpriseReport', () => {
     let expectedDowntime: DowntimeKind = 'works';
     const prodModule = enterprise.modules.find(m => m.kind === 'production' && m.id === 'prod1');
     if (prodModule) {
-      const produced = enterpriseCopy.stock.metal > enterprise.stock.metal;
+      const produced = enterpriseCopy.stock.metal > stockOf(enterprise, 'metal');
       if (!produced) {
         // Проверяем причину в том же порядке, что и diagnoseDowntime:
         // 1. drawPower на копии склада
@@ -364,7 +364,18 @@ describe('generateEnterpriseReport', () => {
             expectedDowntime = 'no_inputs';
           } else {
             // 3. Проверка места на stockCopy
-            expectedDowntime = 'no_space';
+            let hasRoomForOutputs = true;
+            for (const good of Object.keys(prodModule.outputs)) {
+              const limit = storageLimit(enterprise, good);
+              const current = stockCopy[good] ?? 0;
+              if (limit - current < (prodModule.outputs[good] as number)) {
+                hasRoomForOutputs = false;
+                break;
+              }
+            }
+            if (!hasRoomForOutputs) {
+              expectedDowntime = 'no_space';
+            }
           }
         }
       }

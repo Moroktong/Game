@@ -19,6 +19,13 @@ import {
 import type { CoreScenario } from '../core/types';
 import { createWorld, stateHash, step, type World } from '../core/world';
 import {
+  createStage2World,
+  stage2StateHash,
+  stepStage2,
+  type Stage2Scenario,
+} from '../core/stage2';
+import { stepBots } from '../core/policy';
+import {
   createPrototypeWorld,
   PLAYER_ACCOUNT_ID,
   prototypeStateHash,
@@ -94,7 +101,24 @@ function isPrototypeScenario(value: unknown): value is PrototypeScenario {
   return Array.isArray((value as { markets?: unknown }).markets);
 }
 
+function isStage2Scenario(value: unknown): value is Stage2Scenario {
+  if (typeof value !== 'object' || value === null) return false;
+  return Array.isArray((value as { enterprises?: unknown }).enterprises);
+}
+
 function createSimulation(scenario: unknown, seed: number): Simulation {
+  if (isStage2Scenario(scenario)) {
+    const world = createStage2World(scenario, seed);
+    return {
+      world,
+      step: () => {
+        stepBots(world);
+        stepStage2(world);
+      },
+      hash: () => stage2StateHash(world),
+    };
+  }
+
   if (isPrototypeScenario(scenario)) {
     const world = createPrototypeWorld(scenario, seed);
     return {

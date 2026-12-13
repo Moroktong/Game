@@ -10,6 +10,11 @@
  *   проводкой mint -> счёт с причиной 'emission'.
  */
 
+import {
+  type PostingAggregate,
+  recordAggregate,
+} from './aggregates';
+
 export const MINT_ACCOUNT_ID = 'mint';
 
 /** Сколько последних проводок хранится в журнале состояния. */
@@ -60,6 +65,8 @@ export interface Ledger {
   rejectedPostings: number;
   /** Сколько успешных проводок пришлось на каждую причину. */
   byReason: Record<PostingReason, number>;
+  /** Агрегаты проводок по (тик, счёт, причина, направление). */
+  aggregates: Map<string, PostingAggregate>;
 }
 
 export function createLedger(): Ledger {
@@ -75,6 +82,7 @@ export function createLedger(): Ledger {
     postings: 0,
     rejectedPostings: 0,
     byReason,
+    aggregates: new Map<string, PostingAggregate>(),
   };
 }
 
@@ -134,6 +142,8 @@ export function openAccount(ledger: Ledger, account: Account, openingBalance = 0
  * Проводка. Возвращает false, если проводка отклонена: неизвестная причина,
  * нецелая или неположительная сумма, неизвестный счёт, расход со счёта mint
  * не по причине 'emission', либо уход не-mint счёта ниже нуля.
+ * Агрегаты обновляются после всех проверок и ДО изменения балансов.
+ * Если запись агрегата не удалась (переполнение), проводка отклоняется без изменений.
  */
 export function post(
   ledger: Ledger,
@@ -154,6 +164,27 @@ export function post(
 
   const fromBalance = balance(ledger, from);
   if (fromAccount.kind !== 'mint' && fromBalance - amount < 0) return reject(ledger);
+
+  // Агрегаты: from -> 'out', to -> 'in'. Атомарность: либо оба, либо ни одного.
+  const outKey = `${ledger.tick}|${from}|${reason}|out`;
+  const inKey = `${ledger.tick}|${to}|${reason}|in`;
+  const outSnapshot = ledger.aggregates.get(outKey);
+  const inSnapshot = ledger.aggregates.get(inKey);
+
+  const outOk = recordAggregate(ledger.aggregates, ledger.tick, from, reason, 'out', amount);
+  if (!outOk) {
+    // out не влез — восстанавливаем in (на случай, если recordAggregate мутировал до проверки)
+    if (inSnapshot === undefined) ledger.aggregates.delete(inKey);
+    else ledger.aggregates.set(inKey, inSnapshot);
+    return reject(ledger);
+  }
+  const inOk = recordAggregate(ledger.aggregates, ledger.tick, to, reason, 'in', amount);
+  if (!inOk) {
+    // in не влез — откатываем out
+    if (outSnapshot === undefined) ledger.aggregates.delete(outKey);
+    else ledger.aggregates.set(outKey, outSnapshot);
+    return reject(ledger);
+  }
 
   writeBalance(ledger, from, fromBalance - amount);
   writeBalance(ledger, to, balance(ledger, to) + amount);

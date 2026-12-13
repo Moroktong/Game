@@ -61,16 +61,16 @@
    - `postingAggregates`: все агрегаты копиями (мутация результата не меняет книгу) в каноническом порядке: `tick` по возрастанию, затем `accountId` (обычное сравнение строк `<`/`>`), затем причина по индексу в `reasonOrder` (причина вне списка — в конец, между собой по строке), затем `'in'` перед `'out'`.
 2. `src/core/ledger.ts` — свёртка на записи.
    - `Ledger` получает поле `aggregates: Map<string, PostingAggregate>`; `createLedger` создаёт пустой `Map`. Импорт: `import { recordAggregate, type PostingAggregate } from './aggregates';` — допустим, оба файла в базе.
-   - В `post()` после всех существующих проверок и **до** изменения балансов вызвать `recordAggregate` дважды: для счёта `from` направление `'out'`, для счёта `to` направление `'in'`. Если хоть один вернул `false` — вернуть `reject(ledger)` и не менять ни балансы, ни счётчики, ни журнал.
+   - В `post()` после всех существующих проверок и **до** изменения балансов вызвать `recordAggregate` дважды: для счёта `from` направление `'out'`, для счёта `to` направление `'in'`. Если хоть один вернул `false` — вернуть `reject(ledger)` и не менять ни балансы, ни счётчики, ни журнал, ни агрегаты (запись двух агрегатов атомарна: либо оба, либо ни одного).
    - `canonicalState` (world.ts) и `stage2CanonicalState` (stage2.ts) не трогать; агрегаты в них не входят. Эталонные хеши `e330a76c` (prototype-market), `01882a0b` (bench), `ba69e527` (stage2-bots) обязаны остаться прежними.
    - `JOURNAL_LIMIT`, `journal`, `recentPostings`, `byReason`, `postings`, `rejectedPostings` — поведение не меняется. `byReason` по-прежнему считает число проводок, а не суммы.
 3. `src/core/report.ts` — источник финансов.
    - `computeFinancials` берёт суммы из `aggregateTotals(ledger.aggregates, accountId, fromTick, toTick, POSTING_REASONS)` вместо перебора `recentPostings`. Остальная логика (`profit`, `byReason['прочие']`, раздельные причины `SEPARATE_REASONS`) и форма результата не меняются.
    - Сигнатура `generateEnterpriseReport(enterprise, ledger, fromTick, toTick, sources)` не меняется; импорт `recentPostings` убрать, если он больше не нужен (`noUnusedLocals`).
-   - Гарантия, которую обязан давать отчёт: при неизменном наборе счетов `financials.profit === balance(ledger, accountId) на toTick − balance(...) на fromTick`. Проверяется тестами.
+   - Гарантия, которую обязан давать отчёт: период `[fromTick, toTick)` покрывает проводки с тиками `fromTick … toTick−1`, поэтому `financials.profit === balance_после_тика(toTick−1) − balance_после_тика(fromTick−1)`, где `balance_после_тика(−1) = 0` (счёт ещё не открыт). Снимок баланса надо брать на той же границе, что и период: баланс, снятый после тика `toTick`, уже содержит проводки тика `toTick` и для сверки не годится. Проверяется тестами.
 4. Тесты — двумя новыми файлами (существующие `tests/report.test.ts` и `tests/ledger.test.ts` не трогать: они уже большие).
    - `tests/aggregates.test.ts`: свёртка двух проводок одного счёта/причины/тика даёт `count = 2` и сумму; направления разделены; тики разделены; `aggregateTotals` уважает `[from, to)` и нулевой период; `postingAggregates` даёт канонический порядок и копии; некорректные аргументы бросают `aggregates:`; `recordAggregate` возвращает `false` на переполнении, не меняя запись; `aggregateKey` однозначен (разные входы — разные ключи).
-   - `tests/report-aggregates.test.ts`: честность на длинном прогоне. Прогнать мир `stage2-bots` (сценарий из `data/scenarios/stage2-bots.json`, `createStage2World` + `stepBots` + `stepStage2`, как в `tests/policy.test.ts`) на `JOURNAL_LIMIT + 50` тиков; убедиться, что проводок больше `JOURNAL_LIMIT`; зафиксировать баланс счёта в начале; проверить `financials.profit === balance(конец) − balance(начало)`. Второй тест: период целиком в прошлом (заведомо раньше последних 200 проводок) даёт ненулевой и точный результат. Третий: раздельные причины и `byReason['прочие']` считаются по-прежнему (сверка с ручной суммой по журналу на коротком прогоне).
+   - `tests/report-aggregates.test.ts`: честность на длинном прогоне. Прогнать мир `stage2-bots` (сценарий из `data/scenarios/stage2-bots.json`, `createStage2World` + `stepBots` + `stepStage2`, как в `tests/policy.test.ts`) на `JOURNAL_LIMIT + 50` тиков; убедиться, что проводок больше `JOURNAL_LIMIT`; проверить инвариант из п. 3 на этом прогоне. Снимок баланса брать ровно на тике `toTick−1` (после последней итерации мир уже на тике `toTick`, и его баланс содержит лишние проводки). Второй тест: период целиком в прошлом (заведомо раньше последних 200 проводок) даёт ненулевой и точный результат. Третий: раздельные причины и `byReason['прочие']` считаются по-прежнему (сверка с ручной суммой по журналу на коротком прогоне).
    - Новые тесты должны падать без кода задачи; заглушкой проверить и указать в отчёте, что именно падает.
    - Шапку импортов `tests/policy.test.ts` не менять; новые файлы читают сценарий через `readFileSync` + `resolve`, как принято в проекте.
 
@@ -82,6 +82,7 @@
 - `src/core` без `document`, `window`, `localStorage`, `Date.now`, `Math.random`. Деньги — целые в сотых, без плавающей арифметики.
 - `post()` продолжает никогда не бросать исключение: при переполнении агрегата — `false` и `rejectedPostings += 1`.
 - Лимит размера: новые файлы ≤200 строк и ≤8 КБ. `ledger.ts` и `report.ts` вырастут незначительно (не больше ~25 строк каждый) — это допустимое отклонение, отметить в отчёте.
+- **Отступление по размеру тестов (решение архитектора):** два новых тестовых файла выходят за лимит 200 строк / 8 КБ, потому что ТЗ требует ровно два файла и покрывает много границ. Это принятое отклонение: тесты не исполняются в горячем цикле, а дробление на четыре файла ухудшило бы читаемость. Отметить в «Отклонениях».
 
 Не трогай: src/ui/*, src/prototype/*, src/sim/*, src/core/stage2.ts, package.json, package-lock.json, tsconfig*.json, vite.config.ts, .github/*, data/*, docs/* (кроме собственного ТЗ), tests/report.test.ts, tests/ledger.test.ts, tests/policy.test.ts. В `tests/layers.test.ts` разрешена ровно одна правка — добавление `'core/aggregates.ts'` в `BASE_FILES`.
 
@@ -102,7 +103,7 @@ tests/layers.test.ts
 - `npm run sim -- --seed 42 --ticks 10000 --scenario stage2-bots`: два прогона дают `stateHash` `ba69e527`; сумма балансов 0.
 - `npm run sim -- --seed 42 --ticks 10000 --scenario prototype-market`: `stateHash` `e330a76c`.
 - `npm run bench -- --seed 42 --ticks 1000 --enterprises 50`: `stateHash` `01882a0b`; скорость не ниже ориентира из `reports/bench.md` минус 20%.
-- Отчёт по stage2-bots, seed 42, период `[0, 10000)`, предприятие `mine-1`: `profit` равен `balance(10000) − balance(0)` = `−25052` (вывести числом в отчёте).
+- Отчёт по stage2-bots, seed 42, период `[0, 10000)`, предприятие `mine-1`: `profit` = `9934948`, из них `incomeByReason.emission` = `10000000`; результат без эмиссии `−65052` равен `balance_после_тика(9999) − balance_после_тика(0)` = `9934948 − 10000000`. Вывести оба числа в отчёте.
 - `grep -rnE "document|window|localStorage|Date\.now|Math\.random" src/core`: пусто.
 - `npx vitest run tests/layers.test.ts`: зелёный (новый файл не ломает слои).
 - Новые тесты падают без кода задачи.

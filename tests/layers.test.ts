@@ -29,6 +29,7 @@ const BASE_FILES = new Set([
   'core/calendar.ts',
   'core/ledger.ts',
   'core/types.ts',
+  'core/aggregates.ts',
 ]);
 
 const CORE_BASE_EXCLUDE = new Set([

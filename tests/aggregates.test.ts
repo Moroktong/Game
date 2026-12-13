@@ -350,7 +350,7 @@ describe('интеграция с ledger.post', () => {
     expect(inAgg.count).toBe(1);
 
     // Балансы, счётчики, журнал не менялись
-    expect(balance(ledger, 'market')).toBe(beforeMarketBalance());
+    expect(balance(ledger, 'market')).toBe(beforeBalanceMarket);
     expect(balance(ledger, 'enterprise1')).toBe(beforeBalanceEnterprise);
     expect(ledger.postings).toBe(beforePostings);
     expect(ledger.rejectedPostings).toBe(beforeRejected + 1);

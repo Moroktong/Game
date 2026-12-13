@@ -1,32 +1,21 @@
 /**
- * Агрегаты проводок: свёртка «тик × счёт × причина × направление».
- *
- * Модуль базового слоя: не импортирует ничего из src/. Книга проводок
- * хранит агрегаты рядом с балансами, поэтому отчёт за любой период не
- * зависит от кольцевого журнала (JOURNAL_LIMIT).
- *
- * Деньги — целые в сотых долях кредита. Случайности нет.
+ * Агрегаты проводок: компактное хранение сумм по (тик, счёт, причина, направление).
+ * Не входит в каноническое состояние (хеши не меняются).
+ * Ноль импортов.
  */
 
-/** Направление проводки для счёта: деньги пришли или ушли. */
 export type AggregateDirection = 'in' | 'out';
 
-/** Свёрнутая запись: сколько и сколькими проводками прошло по счёту за тик. */
 export interface PostingAggregate {
   readonly tick: number;
   readonly accountId: string;
   readonly reason: string;
   readonly direction: AggregateDirection;
-  /** Сумма, целая, > 0. */
   readonly amount: number;
-  /** Число свёрнутых проводок, целое, > 0. */
   readonly count: number;
 }
 
-/**
- * Ключ агрегата: `тик|счёт|причина|направление`.
- * Однозначен: символ `|` в частях ключа запрещён.
- */
+/** Ключ агрегата: tick|accountId|reason|direction */
 export function aggregateKey(
   tick: number,
   accountId: string,
@@ -34,7 +23,7 @@ export function aggregateKey(
   direction: AggregateDirection,
 ): string {
   if (!Number.isInteger(tick) || tick < 0) {
-    throw new Error(`aggregates: tick должен быть целым неотрицательным, получено ${tick}`);
+    throw new Error('aggregates: tick должен быть целым неотрицательным');
   }
   if (typeof accountId !== 'string' || accountId === '') {
     throw new Error('aggregates: accountId должен быть непустой строкой');
@@ -49,7 +38,7 @@ export function aggregateKey(
     throw new Error('aggregates: reason не должен содержать "|"');
   }
   if (direction !== 'in' && direction !== 'out') {
-    throw new Error(`aggregates: direction должен быть 'in' или 'out', получено ${String(direction)}`);
+    throw new Error('aggregates: direction должен быть "in" или "out"');
   }
   return `${tick}|${accountId}|${reason}|${direction}`;
 }
@@ -66,8 +55,20 @@ export function recordAggregate(
   direction: AggregateDirection,
   amount: number,
 ): boolean {
+  if (!Number.isInteger(tick) || tick < 0) {
+    throw new Error('aggregates: tick должен быть целым неотрицательным');
+  }
+  if (typeof accountId !== 'string' || accountId === '') {
+    throw new Error('aggregates: accountId должен быть непустой строкой');
+  }
+  if (typeof reason !== 'string' || reason === '') {
+    throw new Error('aggregates: reason должен быть непустой строкой');
+  }
+  if (direction !== 'in' && direction !== 'out') {
+    throw new Error('aggregates: direction должен быть "in" или "out"');
+  }
   if (!Number.isInteger(amount) || amount <= 0) {
-    throw new Error(`aggregates: amount должен быть целым положительным, получено ${amount}`);
+    throw new Error('aggregates: amount должен быть целым положительным');
   }
 
   const key = aggregateKey(tick, accountId, reason, direction);
@@ -96,13 +97,13 @@ export function recordAggregate(
     amount: newAmount,
     count: newCount,
   });
+
   return true;
 }
 
 /**
  * Итоги по счёту за полуоткрытый период [fromTick, toTick).
  * Возвращает доходы и расходы по причинам (только положительные суммы).
- * Период с fromTick >= toTick даёт нули.
  */
 export function aggregateTotals<R extends string>(
   aggregates: ReadonlyMap<string, PostingAggregate>,
@@ -110,25 +111,24 @@ export function aggregateTotals<R extends string>(
   fromTick: number,
   toTick: number,
   reasons: readonly R[],
-): {
-  readonly incomeByReason: Record<R, number>;
-  readonly expenseByReason: Record<R, number>;
-} {
+): { readonly incomeByReason: Record<R, number>; readonly expenseByReason: Record<R, number> } {
   if (typeof accountId !== 'string' || accountId === '') {
     throw new Error('aggregates: accountId должен быть непустой строкой');
   }
   if (!Number.isInteger(fromTick) || fromTick < 0) {
-    throw new Error(`aggregates: fromTick должен быть целым неотрицательным, получено ${fromTick}`);
+    throw new Error('aggregates: fromTick должен быть целым неотрицательным');
   }
   if (!Number.isInteger(toTick) || toTick < 0) {
-    throw new Error(`aggregates: toTick должен быть целым неотрицательным, получено ${toTick}`);
+    throw new Error('aggregates: toTick должен быть целым неотрицательным');
   }
   if (!Array.isArray(reasons)) {
     throw new Error('aggregates: reasons должен быть массивом');
   }
 
-  const incomeByReason = {} as Record<R, number>;
-  const expenseByReason = {} as Record<R, number>;
+  const incomeByReason: Record<string, number> = {};
+  const expenseByReason: Record<string, number> = {};
+
+  // Инициализируем все известные причины нулями
   for (const reason of reasons) {
     incomeByReason[reason] = 0;
     expenseByReason[reason] = 0;
@@ -139,26 +139,22 @@ export function aggregateTotals<R extends string>(
     if (aggregate.tick < fromTick || aggregate.tick >= toTick) continue;
 
     if (aggregate.direction === 'in') {
-      incomeByReason[aggregate.reason as R] = (incomeByReason[aggregate.reason as R] ?? 0) + aggregate.amount;
+      incomeByReason[aggregate.reason] = (incomeByReason[aggregate.reason] ?? 0) + aggregate.amount;
     } else {
-      expenseByReason[aggregate.reason as R] = (expenseByReason[aggregate.reason as R] ?? 0) + aggregate.amount;
+      expenseByReason[aggregate.reason] = (expenseByReason[aggregate.reason] ?? 0) + aggregate.amount;
     }
   }
 
-  return { incomeByReason, expenseByReason };
-}
-
-/** Сравнение строк по кодовым единицам: не зависит от локали и ICU. */
-function compareText(a: string, b: string): number {
-  if (a < b) return -1;
-  if (a > b) return 1;
-  return 0;
+  return {
+    incomeByReason,
+    expenseByReason,
+  };
 }
 
 /**
  * Все агрегаты в каноническом порядке:
- * tick asc, accountId asc, reason по индексу в reasonOrder (неизвестные в конце по строке),
- * 'in' перед 'out'. Возвращает копии объектов.
+ * tick asc, accountId asc, reason по индексу в reasonOrder (неизвестные в конце по строке), 'in' перед 'out'.
+ * Возвращает копии объектов.
  */
 export function postingAggregates(
   aggregates: ReadonlyMap<string, PostingAggregate>,
@@ -168,26 +164,39 @@ export function postingAggregates(
     throw new Error('aggregates: reasonOrder должен быть массивом');
   }
 
-  const rank = new Map<string, number>();
-  for (let index = 0; index < reasonOrder.length; index += 1) {
-    rank.set(reasonOrder[index], index);
+  const reasonIndex = new Map<string, number>();
+  for (let i = 0; i < reasonOrder.length; i += 1) {
+    reasonIndex.set(reasonOrder[i], i);
   }
-  const unknownRank = reasonOrder.length;
 
-  const ordered = [...aggregates.values()].map((aggregate) => ({ ...aggregate }));
-  ordered.sort((a, b) => {
+  function compareText(a: string, b: string): number {
+    if (a < b) return -1;
+    if (a > b) return 1;
+    return 0;
+  }
+
+  const result: PostingAggregate[] = [];
+  for (const aggregate of aggregates.values()) {
+    result.push({ ...aggregate });
+  }
+
+  result.sort((a, b) => {
     if (a.tick !== b.tick) return a.tick - b.tick;
-    const byAccount = compareText(a.accountId, b.accountId);
-    if (byAccount !== 0) return byAccount;
-    const rankA = rank.get(a.reason) ?? unknownRank;
-    const rankB = rank.get(b.reason) ?? unknownRank;
-    if (rankA !== rankB) return rankA - rankB;
-    if (rankA === unknownRank) {
-      const byReason = compareText(a.reason, b.reason);
-      if (byReason !== 0) return byReason;
+    if (a.accountId !== b.accountId) return compareText(a.accountId, b.accountId);
+
+    const aIdx = reasonIndex.has(a.reason) ? reasonIndex.get(a.reason)! : reasonOrder.length;
+    const bIdx = reasonIndex.has(b.reason) ? reasonIndex.get(b.reason)! : reasonOrder.length;
+    if (aIdx !== bIdx) return aIdx - bIdx;
+
+    if (a.reason !== b.reason) return compareText(a.reason, b.reason);
+
+    // 'in' перед 'out'
+    if (a.direction !== b.direction) {
+      return a.direction === 'in' ? -1 : 1;
     }
-    if (a.direction === b.direction) return 0;
-    return a.direction === 'in' ? -1 : 1;
+
+    return 0;
   });
-  return ordered;
+
+  return result;
 }

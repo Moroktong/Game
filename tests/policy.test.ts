@@ -1,11 +1,16 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import { type EnterpriseModule, stockOf } from '../src/core/enterprise';
-import { balance } from '../src/core/ledger';
+import { balance, totalMoney } from '../src/core/ledger';
 import type { GoodConfig } from '../src/core/market';
 import { decideBotActions, stepBots, validatePolicy } from '../src/core/policy';
 import {
   createStage2World,
+  stage2StateHash,
+  stepStage2,
   type Stage2Scenario,
   type Stage2World,
 } from '../src/core/stage2';
@@ -248,5 +253,65 @@ describe('policy: stepBots', () => {
     expect(stepBots(world)).toBe(0);
     expect(world.market.buyOrders).toHaveLength(0);
     expect(world.market.sellOrders).toHaveLength(0);
+  });
+});
+
+describe('policy: сценарий stage2-bots', () => {
+  // Рабочий каталог vitest — корень репозитория, как в tests/determinism.test.ts.
+  const scenario = JSON.parse(
+    readFileSync(resolve('data/scenarios/stage2-bots.json'), 'utf8'),
+  ) as Stage2Scenario;
+
+  /** Прогон сценария: на каждом тике сначала действия ботов, затем шаг мира. */
+  function runBots(world: Stage2World, ticks: number): Stage2World {
+    for (let tick = 0; tick < ticks; tick += 1) {
+      stepBots(world);
+      stepStage2(world);
+    }
+    return world;
+  }
+
+  it('два прогона seed 42 дают одинаковый stage2StateHash', () => {
+    const first = runBots(createStage2World(scenario, 42), 300);
+    const second = runBots(createStage2World(scenario, 42), 300);
+
+    expect(stage2StateHash(first)).toBe(stage2StateHash(second));
+    // Антивакуумность: за 300 тиков состояние меняется, хеш свежего мира другой.
+    expect(stage2StateHash(first)).not.toBe(stage2StateHash(createStage2World(scenario, 42)));
+    // И боты действительно торговали: иначе детерминизм пустого мира ничего не доказывает.
+    expect(first.ledger.byReason.market_pay).toBeGreaterThan(0);
+  });
+
+  it('сумма балансов 0 на каждом тике', () => {
+    const world = createStage2World(scenario, 42);
+
+    for (let tick = 1; tick <= 500; tick += 1) {
+      stepBots(world);
+      stepStage2(world);
+      expect(totalMoney(world.ledger), `тик ${tick}`).toBe(0);
+    }
+
+    // Антивакуумность: деньги реально ходят, инвариант проверен на живом рынке.
+    expect(world.ledger.byReason.market_pay).toBeGreaterThan(0);
+  });
+
+  it('живость сценария stage2-bots на 10000 тиков', () => {
+    const world = createStage2World(scenario, 42);
+
+    let marketPayAt9900 = 0;
+    for (let tick = 1; tick <= 10000; tick += 1) {
+      stepBots(world);
+      stepStage2(world);
+      if (tick === 9900) {
+        marketPayAt9900 = world.ledger.byReason.market_pay;
+      }
+    }
+
+    for (const enterprise of world.enterprises) {
+      expect(balance(world.ledger, enterprise.accountId), enterprise.id).toBeGreaterThan(0);
+    }
+    // За последние 100 тиков были проводки оплаты рынка.
+    expect(world.ledger.byReason.market_pay).toBeGreaterThan(marketPayAt9900);
+    expect(totalMoney(world.ledger)).toBe(0);
   });
 });

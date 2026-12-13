@@ -12,6 +12,7 @@
 
 1. Новый `src/core/aggregates.ts` — свёртка проводок как отдельный модуль базового слоя.
    - Слой: это файл **базы** (как `ledger.ts`). Он **не импортирует ничего** из `src/` — ни `energy`, ни `ledger`, ни `world`. Никаких импортов вообще (только, при необходимости, типов из `./types`, если появится причина; по умолчанию — ни одного).
+   - `tests/layers.test.ts` держит явный список файлов базы (`BASE_FILES`). В него нужно добавить `'core/aggregates.ts'` — иначе тест слоёв увидит импорт `ledger.ts → aggregates.ts` как «импорт вверх». Это единственная правка в `tests/layers.test.ts`; остальные проверки файла не трогать.
    - Экспорты ровно такие:
      ```ts
      export type AggregateDirection = 'in' | 'out';
@@ -82,7 +83,7 @@
 - `post()` продолжает никогда не бросать исключение: при переполнении агрегата — `false` и `rejectedPostings += 1`.
 - Лимит размера: новые файлы ≤200 строк и ≤8 КБ. `ledger.ts` и `report.ts` вырастут незначительно (не больше ~25 строк каждый) — это допустимое отклонение, отметить в отчёте.
 
-Не трогай: src/ui/*, src/prototype/*, src/sim/*, src/core/stage2.ts, package.json, package-lock.json, tsconfig*.json, vite.config.ts, .github/*, data/*, docs/* (кроме собственного ТЗ), tests/report.test.ts, tests/ledger.test.ts, tests/policy.test.ts.
+Не трогай: src/ui/*, src/prototype/*, src/sim/*, src/core/stage2.ts, package.json, package-lock.json, tsconfig*.json, vite.config.ts, .github/*, data/*, docs/* (кроме собственного ТЗ), tests/report.test.ts, tests/ledger.test.ts, tests/policy.test.ts. В `tests/layers.test.ts` разрешена ровно одна правка — добавление `'core/aggregates.ts'` в `BASE_FILES`.
 
 ## Допустимые файлы
 
@@ -92,6 +93,7 @@ src/core/ledger.ts
 src/core/report.ts
 tests/aggregates.test.ts
 tests/report-aggregates.test.ts
+tests/layers.test.ts
 
 ## Приёмка
 

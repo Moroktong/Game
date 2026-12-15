@@ -1,0 +1,321 @@
+# Decision Log
+
+Process: legacy/docs/PROCESS.md
+
+Format: decision — why — what was rejected.
+
+The docs in the repository root are the source of truth; `legacy/` is a read-only archive.
+
+## 1. A clean core with no environment
+
+**Decision.** In `src/core` DOM, `Date.now`, `new Date`, `Math.random`, timers, `process` and file
+APIs are forbidden. The ban is enforced by a test that reads the core sources with regular
+expressions.
+
+**Why.** Determinism cannot be maintained "on one's honour": a single `Math.random` or `Date.now`
+in a formula breaks reproducibility and headless runs. A test over the sources catches a violation
+before CI has time to assemble the build.
+
+**Rejected alternatives.** ESLint rules with a restricted-globals plugin — a workable option, but it
+needs a separate config and one more dependency; the test is simpler and does not depend on the
+linter version.
+
+## 2. State and randomness in a single world object
+
+**Decision.** `World` contains `rng: { state }`. All `step` functions mutate the world in place.
+
+**Why.** The generator state is simulation state just like a price or a stock; keeping it
+separately creates a second source of truth that is easy to "lose" on save or rollback. In-place
+mutation gives 10 000 steps without allocations and makes the equivalence of `run(w, 100)` and
+100×`step` obvious.
+
+**Rejected alternatives.** Immutable world updates (a new copy on every step) — predictable, but
+expensive on long runs, and there is no gain in the skeleton.
+
+> **Status (2026-12-12, architect).** Temporary exception for the prototype (src/prototype) until the prototype-out task. Canon (CONCEPT §14.2): randomness from the seed, the entity id and the tick; a shared generator in new mechanics is forbidden, do not use the world rng.
+
+## 3. mulberry32 as the only PRNG
+
+**Decision.** Our own mulberry32 in `src/core/rng.ts`, the state is 32 bits.
+
+**Why.** Compact, fast, easy to fold into a hash, pulls in no dependencies and has no hidden state
+outside the world. The stream quality is sufficient for simulating prices.
+
+**Rejected alternatives.** `seedrandom` / `xoshiro` — an extra dependency and/or state of 128+ bits
+that has to be serialized.
+
+> **Status (2026-12-12, architect).** Temporary exception for the prototype (src/prototype) until the prototype-out task. Canon (CONCEPT §14.2): randomness from the seed, the entity id and the tick; a shared generator in new mechanics is forbidden, do not use the world rng.
+
+## 4. FNV-1a 32 bits over UTF-16 code units
+
+**Decision.** The hash is computed over the code units of the string, not over UTF-8 bytes.
+
+**Why.** The report must not depend on the encoding or on the presence of `TextEncoder` in the
+environment. For comparing runs 32 bits are enough; collisions in tests do not get in the way
+because `tick` is compared as well.
+
+**Rejected alternatives.** SHA-256 via WebCrypto — asynchrony in the pure core and uneven
+availability across environments.
+
+## 5. Rounding when serializing state
+
+**Decision.** Numbers in `canonicalState` are rounded to 6 decimal places.
+
+**Why.** `Math.pow` and transcendental functions can in theory produce results that differ by one
+ulp across engines; rounding removes that risk without affecting the game.
+
+**Rejected alternatives.** Rounding in the model itself — it affects the balance and makes the
+formulas less honest.
+
+## 6. 1 tick = 1 hour, a date without a system clock
+
+**Decision.** `startEpochDay` (days since 1970-01-01) + `tick / hoursPerDay`, Hinnant's algorithm
+for converting days to the calendar.
+
+**Why.** The game date is part of the state, not the result of `new Date()`; otherwise saving and
+reproducing a run would depend on the machine.
+
+## 7. Scenarios in `data/`, not in code
+
+**Decision.** All balance numbers live in `data/scenarios/base.json`; the core takes `Scenario` as
+input and does not import JSON.
+
+**Why.** Balancing should not require edits to TypeScript, and the core stays clean: it neither
+imports data nor knows anything about the file format. The headless runner reads the JSON itself,
+and the page gets the same JSON through Vite.
+
+## 8. Headless runner as a separate tsc build
+
+**Decision.** `src/sim/cli.ts` is compiled into `dist-sim/` (CommonJS) and run with `node`.
+Script: `npm run sim -- --seed 42 --ticks 10000 --scenario base`.
+
+**Why.** No extra dependencies such as `tsx` or `ts-node`: the compiler is already there, and the
+report is written with plain `node:fs`.
+
+**Rejected alternatives.** Running TS directly via `node --experimental-strip-types` — depends on
+the Node version and portability is worse; `tsx` — one more package in the lockfile.
+
+## 9. Preact + our own rAF loop
+
+**Decision.** The adapter `src/ui/engine.ts` holds the world, accumulates real time and calls
+`step` as many times as game hours have passed at the current speed; the UI re-renders on
+notification.
+
+**Why.** That way the UI cannot drift away from the core and does not hold game state. Limits: no
+more than 600 ticks per frame (protection against a giant `dt` after the tab is collapsed) and `dt`
+no more than 250 ms.
+
+**Rejected alternatives.** `setInterval` per speed — it drifts and accumulates error when
+background tabs are throttled.
+
+## 10. GitHub Pages via Actions
+
+**Decision.** One workflow: on push/PR — `npm ci`, `npm test`, `npm run build`; on push to `main` —
+publishing `dist` via `actions/upload-pages-artifact` + `actions/deploy-pages`. `base: '/Game/'` in
+the Vite config.
+
+**Why.** The same artifact is tested and published; there is no `gh-pages` branch to keep in sync.
+
+**Limitation.** Publishing requires that "GitHub Actions" be selected as the source in the
+repository's Pages settings. Without it the `deploy` job fails at the deploy step (the build and the
+tests stay green).
+
+## 11. Price from flows, not from stock
+
+**Decision (prototype, src/prototype).** The target price is computed from the ratio of flows over
+an hour: `target = basePrice * (1 / ratio) ^ elasticity`, where
+`ratio = clamp((production + delivered) / demand, 0.25, 4)`. The `referenceStockRatio` field was
+removed from tuning and the scenario.
+
+**Why.** The first version computed the price from the instantaneous stock
+(`basePrice * (referenceStock / stock) ^ elasticity`). On a 10 000 hour run this pushed into the
+`maxPriceFactor` ceiling: the warehouses of deficit ports are almost empty, because batches are
+brought in rarely and consumed in the same hour. Stock as a deficit metric is noisy in such a model
+and does not reflect the real shortage, and the price "sticks" to the boundaries. Flows (what was
+produced and delivered in an hour versus what was eaten in an hour) are more stable: they show
+directly whether demand is covered, and the arrival of a ship is visible in the price of the next
+hour.
+
+**Rejected alternatives.** Smoothing the stock (an EMA over the warehouse) — the same defect, only
+slower; a price derived from the queue of unmet demand — more complex and duplicates
+`unmetLastTick`.
+
+> **Scope limit.** This is the prototype rule. The stage 2 core price is per legacy/docs/mechanics/stage2-core.md, decision 4: (demand−supply)/max(demand,supply,1), adjustRateBp, floor/cap, integer arithmetic.
+
+## 12. step(world) mutates the world for speed
+
+**Decision.** `step(world)` changes the world passed in, in place, and returns the same object. In
+spec 00 the step was formulated as "a function returning a new state"; the mutating variant was
+chosen here, and this difference is recorded explicitly.
+
+**Why.** A run of 10 000 ticks and a per-frame call from the UI both go without copying the state:
+no allocations per hour and no risk of desynchronizing a copy from the original. The equivalence of
+`run(w, n)` and n×`step(w)` remains obvious.
+
+**Rejected alternatives.** Immutable updates (a new copy of the world on every step) — predictable,
+but expensive on long runs, and there is no gain in the skeleton.
+
+## 13. Money is integer, in hundredths of a credit
+
+**Decision.** All amounts in the ledger are integers in hundredths: 100 = 1.00 cr. The prototype's
+fractional prices are rounded to an integer at the moment of posting.
+
+**Why.** Floating point arithmetic accumulates error: 0.1 + 0.2 ≠ 0.3, and the invariant "the sum
+of balances is 0" stops being exact. Integer amounts give an exact invariant, a reproducible hash
+and identical reports on different machines.
+
+**Rejected alternatives.** Float plus a tolerance in comparisons — a tolerance hides errors in
+postings and makes the invariant check non-strict.
+
+## 14. mint is the only account allowed to go negative
+
+**Decision.** A negative balance is allowed only on the `mint` account; any other account rejects a
+posting that would take it below zero: `post` returns `false`, balances do not change, and
+`rejectedPostings` grows.
+
+**Why.** A negative `mint` is exactly the money issued, and it must be visible as the ledger's debt.
+A negative game account would mean money out of nowhere: a deal nobody paid for. Refusing instead
+of auto-lending makes such places visible in the report.
+
+**Rejected alternatives.** A credit line for markets and the player — that is a new mechanic and is
+not part of this task.
+
+## 15. Lockfile without `integrity` — the workflow exists, there were no runs
+
+**Decision.** `package-lock.json` in the repository is minified and contains no `resolved` /
+`integrity`. The workflow `.github/workflows/lockfile.yml` (01bfc) prepares the regeneration, but
+the file was not touched in this task.
+
+**Why.** The lockfile was generated in a sandbox without access to package mirrors, and CI (`npm
+ci`) is already green on it. Regeneration is a separate manual run.
+
+**State.** `lockfile.yml` exists but has never been run: its only trigger is `workflow_dispatch`. It
+creates the branch `lockfile-regen-N` (`N` = `run_number`) and pushes a single `package-lock.json`
+there without a PR. `package-lock.json` in `main` still has no `integrity`.
+
+**TODO.** Run `lockfile.yml` manually, take the `lockfile-regen-N` branch into a PR.
+
+## 16. Layers and performance
+
+Rules for new mechanics. In task 01a they are only recorded; the code was not rewritten to follow
+them.
+
+1. **A mechanic is a separate module.** Every mechanic has its own state and its own data.
+   Dependencies go only downwards: a lower layer knows nothing about the upper ones. Layers
+   communicate through commands, events and postings; there are no direct calls between neighbouring
+   mechanics.
+2. **A layer is switched on by the scenario.** Any layer can be switched on and off in the scenario.
+3. **Flat state.** Entities are stored in arrays indexed by a numeric id, not in an object graph.
+4. **No allocations in `step`.** The hot loop does not create objects and arrays on every tick;
+   buffers are allocated in advance.
+5. **Money in `number`.** Amounts are integers in hundredths; we do not use `BigInt`.
+6. **Heavy mechanics once per N ticks.** We do not compute them every tick.
+7. **`stateHash` once per N ticks or at the end of the run.**
+8. **The postings log is bounded.** The full log is folded into aggregates.
+
+Speed baseline (GitHub Actions, prototype-market, seed 42, 10000 ticks): median 605914 ticks/s,
+0.0017 ms per tick. The prototype barely computes anything; the number is a reference point, not a
+measurement.
+
+## 17. Enterprises, energy, scale
+
+1. **Enterprise.** One entity instead of a station and a ship. A set of modules (production,
+   warehouse, engine, weapons) plus a list of ships (which may be empty). An analogue of a county in
+   CK2: a company is a lord, a holding above companies is a duke. Power through share holdings and
+   offices, without character traits.
+2. **Station.** One station = one enterprise. Capital-intensive, expensive even in the minimal
+   configuration. A station is an enterprise with a "station hull" module. A fleet enterprise is an
+   enterprise without it. There are no separate "station" and "fleet" types.
+3. **Ships.** A sub-record inside an enterprise (hull, modules, its own power budget). Shared by the
+   enterprise: money, warehouse, shares. Losing a ship removes the sub-record; the enterprise
+   remains. A station may have assigned ships.
+4. **Open question (stage 3).** Transport between own stations within one enterprise is free;
+   between different ones it goes through a contract and a posting. A rule is needed for what counts
+   as "own".
+5. **Energy.** An enterprise has a power budget; the engine, workshop, weapons and shields draw from
+   it. When there is a shortage everything works proportionally worse. Three sources: (1) an
+   autonomous reactor: everywhere, expensive, mobile; (2) solar: cheap, depends on the star's
+   luminosity and distance; (3) import by laser from another station: fast, power by contract,
+   payment by posting. At stage 2 only the reactor and solar, with fixed power. Distances and import
+   at stage 3. Verify by runs that a workshop ship is not more profitable than a station.
+6. **Interaction of subjects.** The system's local market (prices are its own in each system) and
+   contracts. In the stage 2 core a contract is a supply with payment on a schedule (§17a); freight
+   and leasing come later, as separate descriptions.
+7. **Budget.** 5000 ₽ is the API token limit. The estimate before beta is 300-600 ₽, and about 36 ₽
+   was spent by the end of task 01. Expenses outside the API are not counted.
+8. **Scale** (an assumption, to be revisited after stage 2). The stage 2 reference point is 50
+   enterprises; the limit for a phone is 500 enterprises at a speed of 1 game day per second.
+9. **Done (01bfc):** account `state` renamed to `treasury`; stateHash 5837027e → e330a76c.
+
+## 17a. Stage 2 core, decided by the author, confirmed by the architect
+
+Task 3a. A clarification to §17 for the stage 2 core code.
+
+**Modules.** The core has only two modules: "production" (inputs, outputs, power demand per tick)
+and "warehouse" (a quantity limit per good). The list from §17 item 1 remains a description of the
+enterprise as a whole, but in the stage 2 core there are no engine, weapon or station hull modules.
+
+**Warehouse.** A good's limit is the sum of the limits of all warehouse modules for that good; a
+good that is not mentioned by any warehouse has no limit.
+
+**Power.** Power does not accumulate per tick: a module's request either gets the whole demand or
+idles; leftover power is lost. Allocation goes in ascending order of module id and stops at the
+first request that could not be covered: it and all the following ones idle, even if their demand is
+less than the remainder (confirmed by the architect on 2026-12-12, the rule of energy.ts grantPower).
+A module that lacked inputs or warehouse space still occupies power: there is no redistribution
+between modules and batches are not split. Fuel goes to reactors in ascending order of id. A reactor
+spends one unit of fuel per tick whenever there is any, even if there is no one to hand the power to
+or the reactor's declared power is zero.
+
+**Deferred:** ships, engine, weapons, station hull, the "station/fleet" distinction, shares, offices,
+laser energy import, transport between stations.
+
+**Contract.** An obligation of the supplier to hand a good to the recipient on a schedule: per
+period one atomic deal — the contract_pay posting and the transfer of the good (checks of money, good
+and space before any changes). The recipient pays. Skipping a period (no money/good/space) increments
+the consecutive-skips counter; after K consecutive skips (default 3, a contract parameter) the
+contract is terminated. There are no penalties and no manual cancellation. The first payment is one
+period after creation; the schedule does not shift because of skips. Supply, freight and leasing as
+separate mechanics of §17 item 6 are not part of the stage 2 core.
+
+**Currency.** Credit (cr), amounts are integers in hundredths per §13.
+
+**Step mutates.** `stepEnterprise` changes the enterprise in place and returns the same one — like
+`step(world)` per §12.
+
+**Single entry point and initialization.** External changes to the world go only through applyAction
+(placeOrder, createContract). Creating the world from a scenario (createStage2World: accounts by
+emission, market, enterprises) is initialization, not an action; contracts and orders are not set in
+the scenario. The `player` account kind is used by bots as well: it is the name of the account kind
+from stage 1, not a privilege; there is no special player code.
+
+**Status.** §17a was confirmed by the architect on 2026-12-12 with the clarifications above.
+
+## 18. The `sim` workflow — a manual simulation run
+
+Task 01d, file `.github/workflows/sim.yml`.
+
+**Decision.** Manual launch only (`workflow_dispatch`), permissions `contents: read`. Three inputs,
+all strings and required: `seed` (default `42`), `ticks` (`10000`), `scenario`
+(`prototype-market`). Steps: checkout, setup-node 20 with an npm cache, `npm ci`, `npm run sim` (log
+to `sim.log`), `npm run bench` (log to `bench.log`), then parsing the logs into the summary.
+
+**Summary.** `$GITHUB_STEP_SUMMARY` receives the heading "### Simulation" and a table "Parameter |
+Value": `seed`, `ticks`, `scenario`, `stateHash`, postings, rejected, minted, sum of balances,
+ticks/s. If any value could not be parsed from the log, the step fails before the table.
+
+**Why.** The numbers of a run are visible in Actions without downloading artifacts. A run on every
+PR is a separate task 01g.
+
+## 19. The `treasury` account instead of `state`, the alias rule
+
+**Decision.** The state's account is called `treasury`: `AccountKind`, the account id, the constant
+`TREASURY_ACCOUNT_ID`, the display name "Treasury", the `treasuryCents` field in the adapter
+snapshot (01bfc, PR #7). `stateHash`, `canonicalState` and `state` as the world state were not
+renamed.
+
+**Why.** One word meant both the state (polity) and the state of the world; different concepts are
+easier not to confuse with different names.
+
+**Alias rule.** A rename goes through a temporary alias; removing the alias is a separate commit
+(legacy/docs/PROCESS.md).

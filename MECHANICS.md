@@ -1,0 +1,217 @@
+# Mechanics
+
+Reference for the rules and invariants of the simulation.
+
+This document is normative English documentation. The root docs are the source of truth
+(`CONCEPT.md`, `MECHANICS.md`, `ARCHITECTURE.md`, `DECISIONS.md`, `STATE.md`);
+`legacy/` is a read-only archive of the old Russian docs and is never a source of truth.
+Every claim below is verified against `src/**` and `tests/**`; when this file and the code
+disagree, the code wins.
+
+## Money & ledger
+
+Source: `src/core/ledger.ts`.
+
+- Money is **integer cents**: `100 = 1.00` credit. No floating point money.
+- Account kinds: `AccountKind = 'mint' | 'treasury' | 'market' | 'player'`.
+- `Account = { id, name, kind }`; `Posting = { tick, from, to, amount, reason }`; `amount` is an integer `> 0`.
+- `post(ledger, from, to, amount, reason): boolean` is the **only** mutation point for balances.
+  The balance writer (`writeBalance`) is private to `ledger.ts`; `tests/purity.test.ts` fails if
+  `balances.set(` appears in any other file of `src/`.
+- Only the `mint` account (id `MINT_ACCOUNT_ID = 'mint'`) may hold a negative balance.
+  `post()` rejects any posting that takes a non-`mint` account below zero.
+- `post()` also rejects: unknown reason, non-integer or non-positive `amount`, unknown `from`/`to`.
+- Emission rule: `(fromAccount.kind === 'mint') !== (reason === 'emission')` rejects the posting.
+  Money leaves `mint` only with reason `emission`, and `emission` is only allowed from `mint`.
+- `openAccount(ledger, account, openingBalance = 0)` creates any non-zero opening balance by
+  posting `mint -> account` with reason `emission`; the `mint` account must be opened with `0`.
+- `totalMoney(ledger) === 0` at all times: the sum of all balances, including `mint`, is zero.
+  `checkInvariant(ledger)` is exactly `totalMoney(ledger) === 0`. Issued money is `-balance(mint)`
+  (`emittedMoney(ledger)`).
+- The in-state posting journal is a **ring buffer** with `JOURNAL_LIMIT = 200`:
+  entries are appended until the limit, then `journal[ledger.postings % JOURNAL_LIMIT]` is
+  overwritten. `recentPostings(ledger, limit = JOURNAL_LIMIT)` returns postings chronologically
+  (oldest first).
+- Counters: `ledger.postings` (successful postings), `ledger.rejectedPostings` (rejected attempts),
+  and `ledger.byReason` — one counter per `PostingReason`, incremented for **successful** postings
+  only. Rejected postings are counted in `rejectedPostings` only.
+- `ledger.aggregates` holds per-`(tick, account, reason, direction)` sums (`src/core/aggregates.ts`);
+  it is not part of the canonical state, so it does not change any hash.
+
+## World & time
+
+Sources: `src/core/world.ts`, `src/core/calendar.ts`, `src/core/types.ts`.
+
+- 1 tick = 1 game hour. `HOURS_PER_DAY = 24` is the default; a scenario may override it
+  (`CoreScenario.hoursPerDay`).
+- `World = { tick, seed, rng, ledger, hoursPerDay, startEpochDay, scenario }`.
+  `CoreScenario = { id, name, startEpochDay, hoursPerDay? }`; `startEpochDay` is days since 1970-01-01.
+- The civil calendar is the Hinnant algorithm (`src/core/calendar.ts`):
+  `civilFromDays`, `daysFromCivil` (proleptic Gregorian, epoch 1970-01-01, `DAYS_PER_ERA = 146097`).
+  `gameDate(startEpochDay, tick, hoursPerDay = 24)` computes
+  `dayIndex = startEpochDay + floor(tick / hoursPerDay)` and `hour = tick % hoursPerDay`;
+  `formatGameDate` renders `YYYY-MM-DD HH:00`. No system clock is read anywhere in `src/core`.
+- `step(world)` mutates the world **in place** (it returns the same object): `tick += 1` and
+  `ledger.tick = world.tick`. `run(world, ticks)` calls `step` the given number of times.
+
+## Determinism
+
+Sources: `src/core/rng.ts`, `src/core/hash.ts`.
+
+- The only source of randomness is mulberry32 in `src/core/rng.ts`:
+  `createRng(seed)`, `nextFloat(rng)`, `mulberry32(seed)` (closure over the same algorithm),
+  `nextRange`, `nextInt`, `pick`.
+- The PRNG state is a **number** stored inside the world object: `world.rng = { state: number }`.
+  It is part of the world state and part of the state hash.
+- The state hash is FNV-1a 32-bit over UTF-16 code units
+  (`charCodeAt`, `Math.imul`, offset basis `0x811c9dc5`, prime `0x01000193`,
+  rendered as 8 lowercase hex digits).
+- `canonicalState(world)` is `JSON` of `tick`, `seed`, `rng` state, balances of all accounts
+  (sorted by account id) and `ledger.postings`. The journal and the scenario are not hashed:
+  the scenario is an immutable input.
+- Numeric state is rounded to 6 digits before hashing via `round(value, digits = 6)`
+  (`src/core/hash.ts`, non-finite -> `0`, `-0` -> `0`). Core state fields are integers, so this
+  matters for the float-valued prototype state (`prototypeCanonicalState`).
+- Consequence: the same seed and the same list of actions give the same `stateHash`.
+
+## Tick order
+
+Source: `src/core/stage2.ts` (`stepStage2`).
+
+```
+step(world)
+  -> for each enterprise in ascending id: stepEnterprise(enterprise, sources of that enterprise)
+  -> stepContracts(world.contracts, enterprisesById, world.ledger, world.tick)
+  -> stepMarket(world.market, world.enterprises, world.ledger, world.tick)
+```
+
+- Enterprises are processed in ascending `enterprise.id` (`compareId`, code-unit comparison,
+  independent of locale).
+- Contracts are settled before open market trading, so contract deliveries use their contracted
+  price and happen earlier in the tick than market orders.
+- The market executes orders at the price valid at the start of the tick and recomputes prices at
+  the end of the tick; the new price applies from the next tick.
+- Outside the core tick, bots act through the same entry point: `src/sim/cli.ts` runs
+  `stepBots(world)` before `stepStage2(world)`, and bots only call `applyAction`.
+
+## Market
+
+Source: `src/core/market.ts`.
+
+- A market (`Market = { prices, goods, buyOrders, sellOrders }`) is configured by `GoodConfig`:
+  `{ id, basePrice, adjustRateBp, floor, cap }`, all integers. Prices start at `basePrice`.
+- Orders live exactly **1 tick**: `stepMarket` executes them and then clears `buyOrders` and
+  `sellOrders`. Orders are submitted with `submitOrder(market, order)`.
+- `tryExecuteTrade` is **atomic**: all checks happen before any mutation. It rejects
+  `buyerId === sellerId`, missing enterprises, `balance(buyer) < quantity * price`,
+  `stockOf(seller) < quantity`, and a buyer storage limit overflow. Only then does it post
+  `buyer -> seller` with reason `market_pay` and move the goods between stocks.
+- Matching: buyers and sellers of a good are ordered by ascending enterprise id; trades execute at
+  the price at the start of the tick; on a failed trade the loop moves to the next seller.
+- Price update per good, with `demand` = sum of buy order quantities and `supply` = sum of sell
+  order quantities of that tick:
+
+```
+newPrice = oldPrice + oldPrice * (demand - supply) / max(demand, supply, 1) * adjustRateBp / 10000
+```
+
+  The implementation is integer arithmetic:
+  `delta = Math.trunc(oldPrice * (demand - supply) * adjustRateBp / (max(demand, supply, 1) * 10000))`,
+  `newPrice = oldPrice + delta`, then the price is clamped to `[floor, cap]`.
+- No commission at the market level; there is no self-trading.
+
+## Contracts
+
+Source: `src/core/contracts.ts`.
+
+- `Contract = { from, to, good, quantityPerPeriod, pricePerUnit, period, paymentCount,
+  maxConsecutiveMisses, nextPaymentTick, paymentsMade, consecutiveMisses, terminated }`.
+- `DEFAULT_MAX_CONSECUTIVE_MISSES = 3` (overridable per contract via `maxConsecutiveMisses`).
+- `PERPETUAL = -1` means an unlimited number of payments.
+- The first payment is due at `createdAtTick + period`; `nextPaymentTick` advances by `period`
+  on every period, whether the period succeeded or not.
+- One period is one atomic trade: the goods move `from -> to` and the money is posted
+  `to -> from` with reason `contract_pay`. If the supplier has no goods, the receiver has no
+  storage space or no money, nothing changes and `consecutiveMisses += 1`
+  (it is reset to `0` on success). On `consecutiveMisses >= maxConsecutiveMisses` the contract
+  becomes `terminated`.
+- A contract with `paymentCount !== PERPETUAL` also terminates when `paymentsMade >= paymentCount`.
+- Terminated contracts **remain** in the contracts array: they are never deleted, only skipped by
+  `stepContracts`. Contracts are added only by the `createContract` action.
+- No fines, no manual cancellation. `stepContracts` iterates in `(from, to, good)` order.
+
+## Energy
+
+Sources: `src/core/energy.ts`, `src/core/enterprise.ts`.
+
+- Sources are fixed-power and integer: `ReactorSource` and `SolarSource`
+  (`kind: 'reactor' | 'solar'`, `id`, `power`).
+- A reactor burns 1 fuel per tick: `FUEL_GOOD = 'fuel'`, `FUEL_PER_TICK = 1`. Without fuel in the
+  stock it provides 0 power. Solar produces without fuel.
+- `drawPower(stock, sources)` iterates sources in ascending id, consumes the fuel and returns
+  `{ power, fuelUsed }`.
+- Power does not accumulate across ticks: each tick recomputes `drawPower` from scratch.
+- `grantPower(requests, power)` grants full demand in ascending request id and stops at the first
+  request that does not fit; leftover power is discarded.
+- Within an enterprise (`stepEnterprise`) power is granted to production modules in ascending module
+  id; a granted module produces one batch if it has inputs and storage room. There is no
+  redistribution and no second pass: an idle module stays idle. Every enterprise has its own
+  sources — there is no shared power pool between enterprises; enterprises are stepped in ascending
+  enterprise id by `stepStage2`.
+- `enterprise.ts` and `energy.ts` know nothing about money.
+
+## Actions
+
+Source: `src/core/action.ts`.
+
+- `applyAction(world, action): ActionResult` where `ActionResult = { ok: boolean, reason: ActionReason }`.
+  Every player and bot action goes through it; it never throws (a `try/catch` maps any malformed
+  input to `bad_action`).
+- The reason set is a closed union of **14 codes**: `ok` plus 13 rejection codes:
+  `unknown_action`, `bad_action`, `unknown_enterprise`, `unknown_account`, `unknown_good`,
+  `bad_quantity`, `bad_side`, `bad_contract`, `same_party`, `self_trade`, `no_money`, `no_goods`,
+  `no_space`.
+- Actions are plain serialisable data (JSON). Current actions: `placeOrder`
+  (`enterpriseId`, `good`, `side`, `quantity`) and `createContract`
+  (`from`, `to`, `good`, `quantityPerPeriod`, `pricePerUnit`, `periodTicks`, `totalPayments?`).
+- All conditions are checked before any mutation; a rejected action leaves the world unchanged.
+- `placeOrder` checks the enterprise, the side, a positive integer quantity, the good, the account,
+  self-trading (an existing opposite-side order of the same enterprise and good), and for a buy the
+  balance against `quantity * price` plus the storage limit; for a sell it checks the stock.
+- `createContract` checks both enterprises, `from !== to` (`same_party`), the parameters and
+  `totalPayments` (`PERPETUAL` or a positive integer).
+- Contracts can only be **added** by actions, never removed: `applyAction` pushes to
+  `world.contracts`, and no action deletes from it.
+- There is no randomness and no clock in this file: the result depends only on world state and the
+  action itself.
+
+## Posting reasons
+
+Closed list `POSTING_REASONS` in `src/core/ledger.ts` (mirrored by `data/rules/posting-reasons.json`):
+
+| Reason | Meaning |
+| --- | --- |
+| `emission` | money issued from `mint` (only `mint -> account`) |
+| `trade_buy` | ship buys goods from a market (prototype) |
+| `trade_sell` | ship sells goods to a market (prototype) |
+| `trade_fee` | trade commission (prototype) |
+| `tax` | tax (prototype) |
+| `upkeep` | fleet upkeep (prototype) |
+| `market_pay` | market trade payment (stage 2 market) |
+| `contract_pay` | contract period payment |
+| `energy_pay` | reserved for energy payments |
+
+An unknown reason is rejected by `post()` and counted in `ledger.rejectedPostings`.
+
+## Invariants
+
+- The sum of all balances, including `mint`, is `0` (`totalMoney(ledger) === 0`); `checkInvariant`
+  checks exactly this, and `src/sim/cli.ts` stops the run and exits non-zero on the first broken tick.
+- Every balance change goes through `post()`; opening a non-zero balance also goes through
+  `post(..., 'emission')`.
+- Only `mint` can be negative; issued money equals `-balance(mint)`.
+- Money is integer cents everywhere.
+- All randomness comes from the world's `rng` state; no system clock, no `Math.random`.
+- The same seed and the same list of actions produce the same `stateHash`.
+- `src/core` is pure: no DOM, `Date.now`, `new Date`, `Math.random`, timers, `process`, `fetch`,
+  `node:fs`, and no import of `src/prototype` (`tests/purity.test.ts`).

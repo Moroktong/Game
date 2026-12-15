@@ -76,6 +76,13 @@ export interface Stage2World extends BotWorld {
  * Собирает и валидирует политики ботов из предприятий с policy.
  */
 export function createStage2World(scenario: Stage2Scenario, seed: number): Stage2World {
+  if (scenario.goods.length === 0) {
+    throw new Error(`stage2: scenario "${scenario.id}" declares no goods`);
+  }
+  if (scenario.enterprises.length === 0) {
+    throw new Error(`stage2: scenario "${scenario.id}" declares no enterprises`);
+  }
+
   const world = createWorld(scenario, seed);
 
   openAccount(world.ledger, { id: MINT_ACCOUNT_ID, name: 'Эмиссия', kind: 'mint' });

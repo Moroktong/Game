@@ -3,7 +3,7 @@
  * Здесь можно трогать файловую систему и часы системы — это не ядро.
  * Деньги отчёт читает из книги проводок, а не из отдельных счётчиков.
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import process from 'node:process';
 
@@ -90,8 +90,23 @@ function parseArgs(argv: string[]): CliArgs {
   return args;
 }
 
+const SCENARIO_DIR = resolve('data/scenarios');
+const SCENARIO_SUFFIX = '.json';
+
+/** Имена доступных сценариев: файлы *.json из каталога, по возрастанию. */
+function availableScenarios(dir: string): string[] {
+  return readdirSync(dir)
+    .filter((entry) => entry.endsWith(SCENARIO_SUFFIX))
+    .map((entry) => entry.slice(0, -SCENARIO_SUFFIX.length))
+    .sort();
+}
+
 function loadScenario(name: string): unknown {
-  const path = resolve('data/scenarios', `${name}.json`);
+  const path = resolve(SCENARIO_DIR, `${name}${SCENARIO_SUFFIX}`);
+  if (!existsSync(path)) {
+    const names = availableScenarios(SCENARIO_DIR);
+    throw new Error(`Scenario not found: ${name}\nAvailable scenarios: ${names.join(', ')}`);
+  }
   const raw = readFileSync(path, 'utf8');
   return JSON.parse(raw) as unknown;
 }

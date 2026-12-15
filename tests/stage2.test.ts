@@ -335,7 +335,7 @@ describe('stage2: проверка данных сценария', () => {
   });
 
   it('счёт mint в сценарии отвергается', () => {
-    const config = scenario([]);
+    const config = scenario([{ id: 'miner', accountId: 'miner-acct', modules: [] }]);
     const withMint: Stage2Scenario = {
       ...config,
       accounts: [

@@ -240,6 +240,27 @@ thresholds over these metrics live in `tests/liveness.test.ts`; they are NOT wir
 workflows. `ore` and `metal` are contract-cleared in `stage2-live`, so they carry no price-movement
 assertion. 1c adds no CLI surface: a human-readable report layer is deferred to a future spec.
 
+## Golden hashes
+
+**§Golden hashes.** The six scenario/seed/ticks stateHash values below are pinned in
+`tests/golden.test.ts` (table-driven, seed 42; the hash is the FNV-1a value printed by the CLI
+as `stateHash`):
+
+| Scenario | Seed | Ticks | stateHash |
+| --- | --- | --- | --- |
+| prototype-market | 42 | 10000 | `e330a76c` |
+| stage2 | 42 | 0 | `7f18f2ed` |
+| stage2 | 42 | 1000 | `9ac6efb1` |
+| stage2-bots | 42 | 1000 | `5c308457` |
+| stage2-bots | 42 | 10000 | `ba69e527` |
+| stage2-live | 42 | 1000 | `8c8787ad` |
+
+Enforcement points: `tests/golden.test.ts` asserts all six on every test run;
+`scripts/verify.mjs` additionally pins `e330a76c` (prototype-market) and `7f18f2ed`
+(stage2, 0 ticks) on the CLI path; `tests/liveness.test.ts` pins the stage2-live value.
+Rotation policy (D7): a deliberate hash change requires an ADR recording what changed, why, and
+old → new hashes, and lands in its own isolated commit (the change, the pinned value, the ADR).
+
 ## Invariants
 
 - The sum of all balances, including `mint`, is `0` (`totalMoney(ledger) === 0`); `checkInvariant`

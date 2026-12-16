@@ -408,6 +408,27 @@ recalibration would turn into a CI change; adding a metrics block to the CLI —
 report layer is deferred to a future spec; extra assertions on hash-visible state — that would be
 a mechanic, not an observation.
 
+## 23. Golden hash table enforced in tests
+
+Task 1d, spec 1d (Part C).
+
+**Decision.** `tests/golden.test.ts` pins the six baseline hashes in a table-driven test:
+prototype-market / 42 / 10000 = `e330a76c`, stage2 / 42 / 0 = `7f18f2ed`, stage2 / 42 / 1000 =
+`9ac6efb1`, stage2-bots / 42 / 1000 = `5c308457`, stage2-bots / 42 / 10000 = `ba69e527`,
+stage2-live / 42 / 1000 = `8c8787ad`. Shared runners live in `tests/helpers/sim.ts` and step
+exactly as the CLI does (`stepBots` + `stepStage2` per tick for stage2 worlds;
+`stepPrototype` for prototype worlds; `ticks = 0` performs no step). `scripts/verify.mjs`
+keeps pinning `e330a76c` and `7f18f2ed` on the CLI path, and `tests/liveness.test.ts` pins
+the stage2-live value. `MECHANICS.md` gains a `## Golden hashes` section documenting the
+table, enforcement points and rotation policy D7: a deliberate hash change requires an ADR and an
+isolated commit.
+
+**Why.** Determinism is the simulation's core contract: the same seed and the same actions must
+produce the same `stateHash`. Before 1d only two hashes were enforced on the CLI path and one in
+a test; a regression in any other scenario would pass silently. An explicit golden table turns
+any drift into a loud test failure, while the isolated-commit rule keeps intentional rotations
+reviewable.
+
 ## 24. stage2-live contract fixture N5: over-committed ore contract
 
 Task 1d, spec 1d (Part B); addresses reviewer note N5 of spec 1b.

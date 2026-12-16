@@ -11,6 +11,9 @@ import {
 } from '../src/prototype/market';
 import type { PrototypeScenario } from '../src/prototype/market';
 import { totalMoney, recentPostings, POSTING_REASONS } from '../src/core/ledger';
+import { storageLimit } from '../src/core/enterprise';
+import type { Stage2World } from '../src/core/stage2';
+import { runStage2Scenario } from './helpers/sim';
 
 const scenario = JSON.parse(
   readFileSync(resolve('data/scenarios/prototype-market.json'), 'utf8'),
@@ -96,4 +99,84 @@ describe('инварианты: prototype-market', () => {
   it('детерминизм: финальный canonicalState байт-идентичен', () => {
     expect(prototypeCanonicalState(a)).toBe(prototypeCanonicalState(b));
   });
+});
+
+/**
+ * Инварианты stage2-мира после тика (спека 1d, §5.3): книга, RNG, журнал и
+ * рыночное состояние. У core-рынка этапа 2 нет счётчиков prototype-рынка
+ * (stock/price/producedLastTick/.../capacity), поэтому проверяются его
+ * доступные поля (цены и заявки) плюс остатки предприятий: остаток >= 0 и не
+ * выше лимита склада.
+ */
+function collectStage2Violations(world: Stage2World, tick: number, out: string[]): void {
+  if (totalMoney(world.ledger) !== 0) {
+    out.push(`тик ${tick}: totalMoney != 0`);
+  }
+  for (const [id, value] of world.ledger.balances) {
+    if (!Number.isFinite(value)) {
+      out.push(`тик ${tick}: баланс ${id} не конечен`);
+    }
+  }
+  for (const [good, price] of world.market.prices) {
+    if (!Number.isFinite(price)) {
+      out.push(`тик ${tick}: цена ${good} не конечна`);
+    }
+  }
+  for (const [good, config] of world.market.goods) {
+    const fields: readonly (readonly [string, number])[] = [
+      ['basePrice', config.basePrice],
+      ['adjustRateBp', config.adjustRateBp],
+      ['floor', config.floor],
+      ['cap', config.cap],
+    ];
+    for (const [name, value] of fields) {
+      if (!Number.isFinite(value)) {
+        out.push(`тик ${tick}: ${good}.${name} не конечно`);
+      }
+    }
+  }
+  for (const order of [...world.market.buyOrders, ...world.market.sellOrders]) {
+    if (!Number.isFinite(order.quantity)) {
+      out.push(`тик ${tick}: количество заявки не конечно`);
+    }
+  }
+  for (const enterprise of world.enterprises) {
+    for (const [good, amount] of Object.entries(enterprise.stock)) {
+      if (!Number.isFinite(amount)) {
+        out.push(`тик ${tick}: остаток ${enterprise.id}.${good} не конечен`);
+      }
+      if (amount < 0) {
+        out.push(`тик ${tick}: остаток ${enterprise.id}.${good} < 0`);
+      }
+      const limit = storageLimit(enterprise, good);
+      if (Number.isFinite(limit) && amount > limit) {
+        out.push(`тик ${tick}: остаток ${enterprise.id}.${good} выше лимита склада`);
+      }
+    }
+  }
+  if (!Number.isFinite(world.rng.state)) {
+    out.push(`тик ${tick}: rng.state не конечно`);
+  }
+  const reasons: readonly string[] = POSTING_REASONS;
+  for (const posting of recentPostings(world.ledger)) {
+    if (!reasons.includes(posting.reason)) {
+      out.push(`тик ${tick}: причина проводки ${posting.reason} вне POSTING_REASONS`);
+    }
+  }
+}
+
+describe('инварианты: stage2-миры (seed 42, 1000 тиков)', () => {
+  for (const scenarioName of ['stage2', 'stage2-bots', 'stage2-live'] as const) {
+    it(
+      `${scenarioName}: инварианты держатся после каждого тика`,
+      () => {
+        const violations: string[] = [];
+        runStage2Scenario(scenarioName, 42, 1000, (world, tick) => {
+          collectStage2Violations(world, tick, violations);
+        });
+        expect(violations).toEqual([]);
+      },
+      60_000,
+    );
+  }
 });

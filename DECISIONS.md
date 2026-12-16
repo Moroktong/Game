@@ -369,3 +369,41 @@ account.
 
 **Supersedes.** The sentence in §17a that contracts and orders are not set in the scenario is
 superseded for contracts by this decision; orders remain action-only.
+
+## 22. North-star liveness metrics for stage2-live
+
+Task 1c, spec 1c.
+
+**Decision.** The north-star liveness instrument is a set of pure metric functions plus one test.
+`src/core/metrics.ts` exports `hhi(values)` (normalized Herfindahl–Hirschman index
+`Σ (xᵢ / Σx)²`), `atOrAboveShare(series, threshold)` (share of entries `>= threshold`),
+`maxGrowthRatio(start, end)` (`maxᵢ endᵢ / max(startᵢ, 1)`) and
+`marketActiveShareFromAggregates(ledger, fromTick, toTick)` (share of ticks in the half-open range
+`[fromTick, toTick)` with at least one `market_pay` aggregate entry). The metrics are strictly
+observational: they are never part of canonical state, sampling them cannot influence a hash, and
+`src/sim/cli.ts` is untouched — 1c adds no CLI surface. Thresholds follow a two-tier policy:
+pinned structural invariants S1–S4 (zero-sum balances on every sampled tick, non-negative
+non-mint balances, no rejected postings after a grace period, the pinned final canonical state
+hash), and liveness floors — L1–L3 continue the 1b thresholds (`market_pay` >= 200,
+`contract_pay` >= 50, terminated contracts >= 1), L4 is calibrated at half the 1b-observed sink
+baseline (`tax` >= 600, `upkeep` >= 25000, `energy_pay` >= 24500), and L5–L9 are new floors
+(market-active share, `parts` price above 0.8 × its cap, HHI dispersal of non-mint balances, max
+growth ratio, active contracts). The thresholds live in `tests/liveness.test.ts` and never in
+`.github/workflows/ci.yml`: they are the calibration of one scenario, not a build invariant.
+
+**Why.** The stage 2 world needs one place that proves over the whole 1000-tick run that the
+world stays structurally sound and stays alive: money keeps moving, contracts keep paying, prices
+keep responding, balances do not collapse into one account. Hand-written math in
+`src/core/metrics.ts` adds no dependency, and keeping thresholds in the test leaves the CI
+workflows and every baseline hash bit-identical.
+
+**Orphan draft.** During 1c prep an uncommitted orphan draft (`src/sim/economicMetrics.ts` plus a
+`cli.ts` patch) was found in the main clone working tree; no commit, branch or ref contains it. It
+was archived outside the repo at `/home/agora/drafts/orphan-metrics-20261216/` and is out of scope
+for 1c — nothing was copied, fixed or derived from it. Facts for specs must be verified against
+committed state, not the working tree.
+
+**Rejected alternatives.** Pinning liveness thresholds in `.github/workflows/ci.yml` — a
+recalibration would turn into a CI change; adding a metrics block to the CLI — a human-readable
+report layer is deferred to a future spec; extra assertions on hash-visible state — that would be
+a mechanic, not an observation.

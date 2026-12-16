@@ -221,6 +221,25 @@ account negative is rejected and counted in rejectedPostings.
 creation, in array order, with exactly the semantics of the `createContract` action; omitted
 `totalPayments` means PERPETUAL (-1). Seeding does not check enterprise solvency.
 
+## Metrics
+
+**§Metrics.** `src/core/metrics.ts` holds pure observation helpers over world state:
+
+- `hhi(values)` — normalized Herfindahl–Hirschman index `Σ (xᵢ / Σx)²`; `0` for an empty array or
+  when the sum is `0`.
+- `atOrAboveShare(series, threshold)` — share of entries `>= threshold`; `0` for an empty series.
+- `maxGrowthRatio(start, end)` — `maxᵢ endᵢ / max(startᵢ, 1)`; throws `Error` if the lengths differ,
+  `0` for two empty arrays.
+- `marketActiveShareFromAggregates(ledger, fromTick, toTick)` — share of ticks in the half-open
+  range `[fromTick, toTick)` with at least one `market_pay` aggregate entry (any account, any
+  direction, `count > 0`); `0` for an empty range.
+
+Metrics are pure observations: they are never part of the canonical state, sampling them cannot
+influence a hash, and no price, balance or counter depends on them. The north-star liveness
+thresholds over these metrics live in `tests/liveness.test.ts`; they are NOT wired into the CI
+workflows. `ore` and `metal` are contract-cleared in `stage2-live`, so they carry no price-movement
+assertion. 1c adds no CLI surface: a human-readable report layer is deferred to a future spec.
+
 ## Invariants
 
 - The sum of all balances, including `mint`, is `0` (`totalMoney(ledger) === 0`); `checkInvariant`

@@ -76,24 +76,59 @@ Sources: `src/core/rng.ts`, `src/core/hash.ts`.
 
 ## Tick order
 
-Source: `src/core/stage2.ts` (`stepStage2`).
+Source: `src/core/stage2.ts` (`stepStage2`), which executes the default system registry of the
+mechanics kernel (`src/core/systems.ts`, `runSystems`) strictly in array order:
 
 ```
-step(world)
-  -> for each enterprise in ascending id: stepEnterprise(enterprise, sources of that enterprise)
-  -> stepContracts(world.contracts, enterprisesById, world.ledger, world.tick)
-  -> stepMarket(world.market, world.enterprises, world.ledger, world.tick)
-  -> stepSinks(world)
+bots: stepBots(world)   — registry system #1, inside the tick
+  -> world: step(world)
+  -> enterprises: for each enterprise in ascending id: stepEnterprise(enterprise, sources of that enterprise)
+  -> contracts: stepContracts(world.contracts, enterprisesById, world.ledger, world.tick)
+  -> market: stepMarket(world.market, world.enterprises, world.ledger, world.tick)
+  -> sinks: stepSinks(world)
 ```
 
+- Bots are registry system #1 **inside** `stepStage2`: every runner (CLI, bench, tests) performs a
+  single `stepStage2(world)` call per tick, and bots only call `applyAction`. The relative order of
+  the other systems is unchanged.
 - Enterprises are processed in ascending `enterprise.id` (`compareId`, code-unit comparison,
   independent of locale).
 - Contracts are settled before open market trading, so contract deliveries use their contracted
   price and happen earlier in the tick than market orders.
 - The market executes orders at the price valid at the start of the tick and recomputes prices at
   the end of the tick; the new price applies from the next tick.
-- Outside the core tick, bots act through the same entry point: `src/sim/cli.ts` runs
-  `stepBots(world)` before `stepStage2(world)`, and bots only call `applyAction`.
+
+## Mechanics kernel
+
+Sources: `src/core/systems.ts`, `src/core/islands.ts`.
+
+- The tick is an **ordered registry of systems** (`MechanicsSystem`). `stepStage2` runs
+  `runSystems(world, world.systems ?? DEFAULT_SYSTEMS)` in array order; the default registry and its
+  ids are a permanent API (§Tick order). A world may carry its own transient `world.systems`.
+- A system is either a `LegacySystem` — `step(world)` mutates the world directly (all six default
+  systems today) — or a `DecidingSystem`: a **pure** `decide(world)` that returns intents
+  (`SystemIntent = Action`) without mutating the world or touching `world.rng`, followed by
+  `apply(world, intents)`; the default apply applies the intents sequentially via `applyAction` in
+  array order. New mechanics plug in as systems instead of rewriting the tick loop.
+- `mechanicRng(seed, tick, mechanicId)` is the deterministic per-mechanic random stream with the
+  pinned derivation ``createRng(parseInt(fnv1a(`${seed}|${tick}|${mechanicId}`), 16) >>> 0)``.
+  It is a pure function of its arguments, is never stored in the world, and **never reads or
+  advances `world.rng`**. `mechanicId` must be non-empty and contain no `|`.
+- Scenario feature flags: `flags?: Record<string, boolean>`, validated at world creation by
+  `validateFlags` against the closed `KNOWN_FLAGS` set (empty in this revision — a flag name is
+  registered by the spec that owns its mechanic); unknown names and non-boolean values throw. The
+  validated record is stored as the transient `world.flags` (absent → `{}`).
+- Islands namespace account ids additively: an account may declare `island`
+  (validated `/^[a-z0-9][a-z0-9-]*$/`); the ledger id becomes ```${island}:${accountId}``` via
+  `islandAccountId`, while `DEFAULT_ISLAND = ''` leaves the id verbatim. Scenario references
+  (enterprise `accountId`) address the raw id and are translated by the loader; effective ids are
+  checked by `validateAccountIds` (non-empty, no `|`, no duplicates). Scenarios without islands are
+  byte-identical.
+- `world.flags` and `world.systems` are transient fields like `powerConsumedThisTick`: they are NOT
+  part of `stage2CanonicalState` and never change a hash.
+- Future parallelism (NOT implemented): deciders may run concurrently and merge their intents by
+  sorted system id before one apply pass; the sequential contract above stays the reference
+  semantics.
 
 ## Market
 

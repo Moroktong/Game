@@ -454,3 +454,51 @@ change is isolated in its own commit with this ADR (rotation policy D7); the liv
 and all other scenarios are untouched.
 
 **Hash rotation.** `124af1af` -> `8c8787ad` (stage2-live / seed 42 / 1000 ticks only).
+
+## 25. Mechanics kernel: system registry, decide/apply, derived rng, flags, islands
+
+Task mechanics-kernel, spec mechanics-kernel.
+
+**Decision.** The stage2 tick becomes an ordered registry of systems executed by `stepStage2`
+(`runSystems`, `src/core/systems.ts`). The default registry is a permanent API with exact ids and
+order: `bots`, `world`, `enterprises`, `contracts`, `market`, `sinks`. Bots move INSIDE the tick as
+registry system #1: `stepBots` is unchanged and stays a LegacySystem (per-enterprise decide/apply
+interleaving preserved), and every runner now performs a single `stepStage2` call per tick. New
+mechanics plug in as systems without rewriting the tick loop: a `DecidingSystem` exposes a pure
+`decide(world) -> SystemIntent[]` (no mutation, no `world.rng`), then `apply(world, intents)` —
+defaulting to sequential `applyAction` over the intents in array order. Per-mechanic randomness
+comes from `mechanicRng(seed, tick, mechanicId)` with the pinned derivation
+``createRng(parseInt(fnv1a(`${seed}|${tick}|${mechanicId}`), 16) >>> 0)`` — a pure derived stream
+that never reads or advances `world.rng` and is never stored in the world. Scenarios gain
+`flags?: Record<string, boolean>`, validated by `validateFlags` against the closed `KNOWN_FLAGS`
+set (empty in this revision; a flag name is registered by the spec that owns its mechanic) and
+stored as the transient `world.flags` (absent → `{}`). Accounts gain an optional `island`
+(validated `/^[a-z0-9][a-z0-9-]*$/`): the ledger id becomes ```${island}:${accountId}``` via
+`islandAccountId`, scenario references address raw ids and are translated by the loader, and
+effective ids are checked by `validateAccountIds`; without an island the ids stay verbatim, so the
+change is additive. `world.flags` and `world.systems` are transient and excluded from
+`stage2CanonicalState`. Zero behavior change: all six golden hashes are unchanged.
+
+**Why.** The kernel is infrastructure, not a mechanic: it lets a new mechanic arrive as a system
+instead of another edit to the tick loop. The decide/apply contract keeps every external mutation
+behind `applyAction` and makes purity testable. Derived streams give mechanics their own
+deterministic randomness without consuming the shared world rng (canon: randomness from the seed,
+the entity id and the tick; a shared generator in new mechanics is forbidden). A closed flag set
+makes an unknown flag a loud load-time error instead of a silent no-op. Island namespacing is
+additive, so existing scenarios, account ids and hashes stay byte-identical.
+
+**R1 wiring.** Ruling mechanics-kernel-R1: the existing `stepBots` call sites — `src/sim/cli.ts`,
+`src/sim/bench.ts`, `tests/helpers/sim.ts`, `tests/liveness.test.ts`, `tests/stage2-live.test.ts`,
+`tests/report-aggregates.test.ts` and the three stage2 stepping loops of `tests/policy.test.ts` —
+are updated wiring-only: the direct `stepBots` call and import are removed so each stage2 stepping
+loop calls `stepStage2` only; no assertion, threshold or hash value is edited
+(`EXPECTED_FINAL_HASH` = `8c8787ad` untouched), and the two direct unit tests of the `stepBots`
+definition stay in `tests/policy.test.ts`. This supersedes the "`stepBots` + `stepStage2` per
+tick" wiring sentence of §23.
+
+**Rejected alternatives.** Decide-all-then-apply-all for bots — changes tick semantics and rotates
+every hash; enterprise-id namespacing — deferred to the geography specs; threads/parallelism now —
+the merge-by-sorted-system-id apply pass is documented in MECHANICS.md but deliberately not
+implemented; storing mechanic rng state in the world — it would enter the canonical state and
+change hashes; an open flag set — a typo in a scenario would silently do nothing instead of failing
+loud at world creation.

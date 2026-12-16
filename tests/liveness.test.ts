@@ -2,7 +2,7 @@
  * North-star метрики живости stage2-live (спека 1c, §3.3).
  *
  * Один мир stage2-live (seed 42, 1000 тиков) шагается ровно как в CLI
- * (stepBots + stepStage2) и сэмплируется после каждого тика только копиями:
+ * (stepStage2; боты — система реестра №1) и сэмплируется после каждого тика только копиями:
  * цены, балансы и счётчик отказов. Наблюдение read-only — мир не мутируется,
  * поэтому stateHash не может измениться от сэмплирования.
  *
@@ -15,7 +15,6 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { hhi, marketActiveShareFromAggregates, maxGrowthRatio } from '../src/core/metrics';
-import { stepBots } from '../src/core/policy';
 import {
   createStage2World,
   stage2StateHash,
@@ -88,7 +87,6 @@ describe('stage2-live: north-star метрики живости (спека 1c)'
 
       for (let tick = 1; tick <= TICKS; tick += 1) {
         // Тот же порядок, что у CLI createSimulation для сценария этапа 2.
-        stepBots(world);
         stepStage2(world);
 
         // Только копии: сэмплирование не мутирует мир.

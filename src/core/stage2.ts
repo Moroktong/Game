@@ -2,14 +2,18 @@
  * Сборка мира этапа 2: реестры (рынок, предприятия, контракты, источники
  * энергии) поверх ядра этапа 1 и один тик в фиксированном порядке.
  *
- * Порядок тика намеренный (docs/mechanics/stage2-core.md, решение 3):
- *   1. stepEnterprise — предприятия производят по своим источникам энергии;
- *   2. stepContracts  — контракты по своей цене из договора получают товар
+ * Шаг — это упорядоченный реестр систем (ядро механик, src/core/systems.ts).
+ * Порядок реестра по умолчанию намеренный и постоянный (MECHANICS.md,
+ * «Tick order»; legacy/docs/mechanics/stage2-core.md, решение 3):
+ *   1. bots        — заявки ботов по политикам (policy.ts, stepBots);
+ *   2. world       — world.step: тик +1 и синхронизация книги;
+ *   3. enterprises — предприятия производят по своим источникам энергии;
+ *   4. contracts   — контракты по своей цене из договора получают товар
  *      раньше открытой торговли;
- *   3. stepMarket     — рынок исполняет заявки по цене на начало тика и
+ *   5. market      — рынок исполняет заявки по цене на начало тика и
  *      пересчитывает цену в конце по заявкам этого тика (действует со
- *      следующего тика).
- *   4. stepSinks — экономические стоки (налог, upkeep, energy_pay) в конце тика.
+ *      следующего тика);
+ *   6. sinks       — экономические стоки (налог, upkeep, energy_pay) в конце тика.
  *
  * Случайности и часов здесь нет: шаг зависит только от состояния мира и
  * действий, поэтому одинаковый seed и одинаковый список действий дают
@@ -41,8 +45,15 @@ import {
 } from './enterprise';
 import { createMarket, stepMarket, type GoodConfig, type Order } from './market';
 import { createContract, PERPETUAL, stepContracts, type Contract } from './contracts';
-import { validatePolicy, type BotPolicy, type BotWorld } from './policy';
+import { stepBots, validatePolicy, type BotPolicy, type BotWorld } from './policy';
 import { parseSinkRates, stepSinks, type SinkRates, type SinkRatesInput } from './sinks';
+import {
+  DEFAULT_ISLAND,
+  islandAccountId,
+  validateAccountIds,
+  validateIslandId,
+} from './islands';
+import { runSystems, validateFlags, type MechanicsSystem } from './systems';
 
 /** Начальный счёт сценария: открывается эмиссией из mint. */
 export interface Stage2AccountConfig {
@@ -51,6 +62,11 @@ export interface Stage2AccountConfig {
   readonly kind: AccountKind;
   /** Начальный баланс в сотых долях кредита (эмиссия). */
   readonly balance: number;
+  /**
+   * Остров счёта (пространство имён id, src/core/islands.ts).
+   * Не задано или пустая строка — id счёта остаётся как есть.
+   */
+  readonly island?: string;
 }
 
 /** Контракт из сценария: поля как у действия createContract, период задан как periodTicks. */
@@ -82,6 +98,11 @@ export interface Stage2Scenario extends CoreScenario {
   readonly contracts?: readonly Stage2ContractConfig[];
   /** Ставки экономических стоков; не задано — стоки выключены. */
   readonly sinks?: SinkRatesInput;
+  /**
+   * Флаги механик (закрытый набор KNOWN_FLAGS, по умолчанию все выключены).
+   * Не задано — пустой набор.
+   */
+  readonly flags?: Record<string, boolean>;
 }
 
 /**
@@ -99,6 +120,16 @@ export interface Stage2World extends BotWorld {
    * Временное поле: в каноническое состояние (stage2CanonicalState) не входит.
    */
   powerConsumedThisTick: Record<string, number>;
+  /**
+   * Флаги сценария (закрытый набор KNOWN_FLAGS).
+   * Временное поле: в каноническое состояние (stage2CanonicalState) не входит.
+   */
+  flags?: Record<string, boolean>;
+  /**
+   * Реестр систем шага; не задан — реестр по умолчанию.
+   * Временное поле: в каноническое состояние (stage2CanonicalState) не входит.
+   */
+  systems?: readonly MechanicsSystem[];
 }
 
 /** Проверяет, что целое число положительное (для количества, цены, периода). */
@@ -134,10 +165,15 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
   }
 
   const world = createWorld(scenario, seed);
+  const flags = validateFlags(scenario.flags ?? {});
 
   openAccount(world.ledger, { id: MINT_ACCOUNT_ID, name: 'Эмиссия', kind: 'mint' });
 
+  // Пространство имён счетов: id острова (если задан) становится префиксом
+  // итогового id; ссылки на счёт в сценарии адресуют исходный (сырой) id.
   const seenAccounts = new Set<string>();
+  const effectiveAccountIds: string[] = [];
+  const accountIdByRaw = new Map<string, string>();
   for (const account of scenario.accounts) {
     if (account.id === MINT_ACCOUNT_ID) {
       throw new Error(`stage2: счёт "${MINT_ACCOUNT_ID}" открывается автоматически`);
@@ -146,9 +182,22 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
       throw new Error(`stage2: счёт "${account.id}" объявлен в сценарии дважды`);
     }
     seenAccounts.add(account.id);
+
+    const island = account.island ?? DEFAULT_ISLAND;
+    if (island !== DEFAULT_ISLAND) {
+      validateIslandId(island);
+    }
+    const effectiveId = islandAccountId(island, account.id);
+    accountIdByRaw.set(account.id, effectiveId);
+    effectiveAccountIds.push(effectiveId);
+  }
+  validateAccountIds(effectiveAccountIds);
+
+  for (const account of scenario.accounts) {
+    const effectiveId = accountIdByRaw.get(account.id) as string;
     openAccount(
       world.ledger,
-      { id: account.id, name: account.name, kind: account.kind },
+      { id: effectiveId, name: account.name, kind: account.kind },
       account.balance,
     );
   }
@@ -170,7 +219,9 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
       throw new Error(`stage2: предприятие "${config.id}" объявлено в сценарии дважды`);
     }
     seenEnterprises.add(config.id);
-    if (!world.ledger.accounts.has(config.accountId)) {
+    // Ссылка на счёт задаётся сырым id сценария и переводится в id книги.
+    const accountId = accountIdByRaw.get(config.accountId);
+    if (accountId === undefined || !world.ledger.accounts.has(accountId)) {
       throw new Error(
         `stage2: у предприятия "${config.id}" нет счёта "${config.accountId}"`,
       );
@@ -178,7 +229,7 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
     enterprises.push(
       createEnterprise({
         id: config.id,
-        accountId: config.accountId,
+        accountId,
         stock: config.stock,
         modules: config.modules,
       }),
@@ -264,17 +315,66 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
     policies,
     sinks,
     powerConsumedThisTick: {},
+    flags,
+    systems: DEFAULT_SYSTEMS,
   };
 }
 
 /**
- * Один тик этапа 2. Мутирует мир и возвращает его же.
- * Порядок: stepEnterprise (по возрастанию id предприятия), stepContracts,
- * stepMarket, stepSinks.
+ * Реестр систем по умолчанию — постоянный API: состав и порядок не меняются.
+ * 1. bots        — заявки ботов (per-enterprise decide/apply, policy.ts);
+ * 2. world       — world.step: тик +1 и книга получает актуальный номер;
+ * 3. enterprises — производство по источникам энергии (по возрастанию id);
+ * 4. contracts   — расчёт по контрактам;
+ * 5. market      — исполнение заявок и пересчёт цены;
+ * 6. sinks       — стоки в конце тика.
+ * Все шесть — LegacySystem: они мутируют мир напрямую, как и раньше.
  */
-export function stepStage2(world: Stage2World): Stage2World {
-  step(world);
+const DEFAULT_SYSTEMS: readonly MechanicsSystem[] = [
+  {
+    id: 'bots',
+    step: (world) => {
+      stepBots(world);
+    },
+  },
+  {
+    id: 'world',
+    step: (world) => {
+      step(world);
+    },
+  },
+  {
+    id: 'enterprises',
+    step: (world) => {
+      stepEnterprises(world);
+    },
+  },
+  {
+    id: 'contracts',
+    step: (world) => {
+      const enterprisesById = new Map(world.enterprises.map((e) => [e.id, e]));
+      stepContracts(world.contracts, enterprisesById, world.ledger, world.tick);
+    },
+  },
+  {
+    id: 'market',
+    step: (world) => {
+      stepMarket(world.market, world.enterprises, world.ledger, world.tick);
+    },
+  },
+  {
+    id: 'sinks',
+    step: (world) => {
+      stepSinks(world);
+    },
+  },
+];
 
+/**
+ * Система «enterprises»: предприятия по возрастанию id производят по своим
+ * источникам энергии; считается мощность, потреблённая за тик.
+ */
+function stepEnterprises(world: Stage2World): void {
   const orderedEnterprises = [...world.enterprises].sort((a, b) => compareId(a.id, b.id));
   for (const enterprise of orderedEnterprises) {
     const stockBefore = { ...enterprise.stock };
@@ -282,12 +382,14 @@ export function stepStage2(world: Stage2World): Stage2World {
     stepEnterprise(enterprise, sources);
     world.powerConsumedThisTick[enterprise.id] = consumedPower(enterprise, stockBefore, sources);
   }
+}
 
-  const enterprisesById = new Map(world.enterprises.map((e) => [e.id, e]));
-  stepContracts(world.contracts, enterprisesById, world.ledger, world.tick);
-  stepMarket(world.market, world.enterprises, world.ledger, world.tick);
-  stepSinks(world);
-
+/**
+ * Один тик этапа 2: системы из реестра мира (по умолчанию DEFAULT_SYSTEMS)
+ * выполняются по порядку. Мутирует мир и возвращает его же.
+ */
+export function stepStage2(world: Stage2World): Stage2World {
+  runSystems(world, world.systems ?? DEFAULT_SYSTEMS);
   return world;
 }
 

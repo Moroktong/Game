@@ -2,7 +2,7 @@
  * Общие раннеры сценариев для тестов (спека 1d, §5.1).
  *
  * Мир шагается ровно так же, как в CLI (src/sim/cli.ts): stage2-миры —
- * stepBots(world) + stepStage2(world) на каждый тик, prototype-миры —
+ * stepStage2(world) на каждый тик (боты — система реестра №1), prototype-миры —
  * stepPrototype(world). При ticks = 0 не делается ни одного шага.
  * Сценарий читается из data/scenarios по имени файла (как в
  * tests/invariants.test.ts); путь с .json или / тоже принимается.
@@ -10,7 +10,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { stepBots } from '../../src/core/policy';
 import {
   createStage2World,
   stepStage2,
@@ -56,7 +55,6 @@ export function runStage2Scenario(
   const scenario = loadScenario<Stage2Scenario>(scenarioFile);
   const world = createStage2World(scenario, seed);
   for (let tick = 0; tick < ticks; tick += 1) {
-    stepBots(world);
     stepStage2(world);
     if (onTick !== undefined) onTick(world, world.tick);
   }

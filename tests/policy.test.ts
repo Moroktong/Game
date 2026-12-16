@@ -262,10 +262,9 @@ describe('policy: сценарий stage2-bots', () => {
     readFileSync(resolve('data/scenarios/stage2-bots.json'), 'utf8'),
   ) as Stage2Scenario;
 
-  /** Прогон сценария: на каждом тике сначала действия ботов, затем шаг мира. */
+  /** Прогон сценария: на каждом тике шаг мира целиком (боты — система реестра №1). */
   function runBots(world: Stage2World, ticks: number): Stage2World {
     for (let tick = 0; tick < ticks; tick += 1) {
-      stepBots(world);
       stepStage2(world);
     }
     return world;
@@ -286,7 +285,6 @@ describe('policy: сценарий stage2-bots', () => {
     const world = createStage2World(scenario, 42);
 
     for (let tick = 1; tick <= 500; tick += 1) {
-      stepBots(world);
       stepStage2(world);
       expect(totalMoney(world.ledger), `тик ${tick}`).toBe(0);
     }
@@ -300,7 +298,6 @@ describe('policy: сценарий stage2-bots', () => {
 
     let marketPayAt9900 = 0;
     for (let tick = 1; tick <= 10000; tick += 1) {
-      stepBots(world);
       stepStage2(world);
       if (tick === 9900) {
         marketPayAt9900 = world.ledger.byReason.market_pay;

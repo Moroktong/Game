@@ -24,7 +24,6 @@ import {
   type Stage2AccountConfig,
   type Stage2EnterpriseConfig,
 } from '../core/stage2';
-import { stepBots } from '../core/policy';
 import {
   createPrototypeWorld,
   prototypeStateHash,
@@ -136,7 +135,6 @@ function createSimulation(scenario: unknown, seed: number): Simulation {
     return {
       world,
       step: () => {
-        stepBots(world);
         stepStage2(world);
       },
       hash: () => stage2StateHash(world),

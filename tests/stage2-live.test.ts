@@ -16,7 +16,6 @@ import { PERPETUAL } from '../src/core/contracts';
 import { stockOf } from '../src/core/enterprise';
 import { balance, checkInvariant, MINT_ACCOUNT_ID, totalMoney } from '../src/core/ledger';
 import type { GoodConfig } from '../src/core/market';
-import { stepBots } from '../src/core/policy';
 import type { SinkRatesInput } from '../src/core/sinks';
 import {
   createStage2World,
@@ -400,7 +399,6 @@ describe('stage2-live: живость мира (метрика §1 спеки 1b
 
       for (let tick = 1; tick <= LIVE_TICKS; tick += 1) {
         for (const world of worlds) {
-          stepBots(world);
           stepStage2(world);
 
           const check = checkTick(world);

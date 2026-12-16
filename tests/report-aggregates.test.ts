@@ -12,7 +12,6 @@ import { createEnterprise, type Enterprise } from '../src/core/enterprise';
 import { type EnergySource } from '../src/core/energy';
 import { generateEnterpriseReport } from '../src/core/report';
 import { createStage2World, stepStage2, type Stage2Scenario } from '../src/core/stage2';
-import { stepBots } from '../src/core/policy';
 
 function setupLedger(): Ledger {
   const ledger = createLedger();
@@ -226,7 +225,6 @@ describe('generateEnterpriseReport: финансы через агрегаты',
     // - итерация ticks-1: stepStage2 работает на тике ticks, баланс после = balance_after_tick(ticks) ← ЛОВУШКА
     // Захватываем баланс ПЕРЕД stepStage2 последней итерации (это balance_after_tick(ticks-1)).
     for (let tick = 0; tick < ticks; tick += 1) {
-      stepBots(world);
       if (tick === ticks - 1) {
         // Перед последним stepStage2 баланс равен balance_after_tick(ticks-1)
         endBalance = balance(world.ledger, accountId);

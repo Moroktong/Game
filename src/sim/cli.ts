@@ -24,7 +24,6 @@ import {
   stepStage2,
   type Stage2Scenario,
 } from '../core/stage2';
-import { stepBots } from '../core/policy';
 import {
   createPrototypeWorld,
   PLAYER_ACCOUNT_ID,
@@ -126,8 +125,8 @@ function createSimulation(scenario: unknown, seed: number): Simulation {
     const world = createStage2World(scenario, seed);
     return {
       world,
+      // Боты — система реестра №1, поэтому шаг один: stepStage2.
       step: () => {
-        stepBots(world);
         stepStage2(world);
       },
       hash: () => stage2StateHash(world),

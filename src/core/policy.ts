@@ -124,11 +124,13 @@ export function decideBotActions(
 
   // Товары по возрастанию id
   const sortedGoods = [...policy.goods].sort((a, b) => compareId(a.good, b.good));
+  // Цены берутся с рынка острова предприятия (GEO-04); рынка нет — цен нет.
+  const market = world.markets.get(enterprise.island);
 
   for (const rule of sortedGoods) {
     const good = rule.good;
     const currentStock = stockOf(enterprise, good);
-    const marketPrice = world.market.prices.get(good) ?? 0;
+    const marketPrice = market?.prices.get(good) ?? 0;
 
     // Пропускаем товары с неположительной ценой
     if (marketPrice <= 0) continue;

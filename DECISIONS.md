@@ -583,3 +583,60 @@ matching — rejected FOR NOW, deferred until price discovery actually matters, 
 and `shareValuationCents` are reusable verbatim when that moment comes, and an order book in slice 1
 would add a second matching engine, a second price state and its own determinism surface for no
 gameplay gain.
+
+## 28. Geography skeleton: one market per island, routes as immutable data
+
+Task geo-skeleton, spec geo-skeleton.
+
+**Decision.** Islands become a first-class, validated scenario section. A scenario MAY declare
+`islands: [{ id, name?, kind? }]` and `routes: [{ from, to, ticks }]`; `validateGeography`
+(`src/core/geography.ts`) validates both (non-empty list, island grammar via `validateIslandId`,
+no duplicates, declared endpoints, `from !== to`, integer `ticks >= 1`, no unordered route pair
+twice) and returns sorted copies. The step keeps **one `Market` per island**: `ActionWorld.markets`
+is a `Map<islandId, Market>` instead of a single `market`; a scenario without an `islands` section
+keeps exactly one market keyed by `DEFAULT_ISLAND` (`''`) and steps byte for byte as before.
+`Enterprise` gains `island` (from its account's `island`, default `DEFAULT_ISLAND`), and every
+account in an islands scenario must name a declared island. An enterprise trades only on the market
+of its island (GEO-04): `applyAction` `placeOrder` and `decideBotActions` read
+`world.markets.get(enterprise.island)`, and the `market` system steps markets in ascending island
+id order passing each only its own island's enterprises. Canonical `prices` and order tuples switch
+shape only for islands worlds (`[island, good, price]` and `[island, enterpriseId, good, side,
+quantity]`); there are no new canonical keys, no new posting reason, no new action. Routes are
+immutable data: `islandDistance(geography, from, to)` is a Dijkstra helper (0 for the same island,
+`null` for an unknown or unreachable island) consumed by nothing in the tick loop.
+
+**Why.** A market keyed by island is the smallest change that gives every island its own price
+level and order book without touching `market.ts`, `islands.ts' account namespace or a single
+existing hash: the non-islands world is just the one-island world with the default id, so the same
+step function, the same canonical serializer and the same golden hashes serve both. Conditional
+tuple shapes keep the islands form unambiguous (two islands would otherwise produce colliding
+`[good, price]` entries) while avoiding a new canonical key that would rotate all six golden
+hashes. Keeping distances as pure data — a helper nothing in the tick loop calls — makes geography
+load-bearing for validation and tests now, and leaves cargo movement, arrival times and price
+knowledge for their own slices without pre-committing to a transport model.
+
+**Interpretation recorded.** `islandDistance` checks membership first: an unknown island id
+returns `null` even when `from === to`, because an undeclared island does not exist for the
+geography (only a declared island is at distance `0` from itself).
+
+**Deferred.** GEO-18/Q36 cargo movement and pay-on-delivery (goods in transit, arrival ticks),
+GEO-20 price lag / price knowledge between islands, GEO-07..10 dead zones and blockades, freight
+costs, per-island goods and floor/cap overrides, cross-island orders, per-island treasuries and
+per-island sink rates. Route ticks are validated and reachable through `islandDistance` but no
+mechanic reads them yet.
+
+**Rejected alternatives.** A single market with an `island` tag per order — prices are per market,
+so it would need per-island price bookkeeping inside `market.ts` (a protected, unchanged module);
+a separate world per island — breaks the ledger's one book, `totalMoney(ledger) === 0` and every
+cross-island invariant; an unconditional `[island, …]` canonical shape with `''` for the non-islands
+world — rotates all six golden hashes for no gameplay gain; hashing `world.geography` — the
+geography is an immutable scenario input; storing route distances on the world/state — they are a
+pure function of the scenario.
+
+**Verification.** All six golden hashes (`e330a76c`, `7f18f2ed`, `9ac6efb1`, `5c308457`,
+`ba69e527`, `8c8787ad`), both `npm run verify` baselines and the existing liveness hashes
+(`8c8787ad` stage2-live, `9276d099` stage2-corp, `f5c4cebb` stage2-shares) stayed byte-identical.
+The new scenario `data/scenarios/stage2-islands.json` pins its own hash `69d95c8f` (seed 42,
+1000 ticks) in `tests/islands-liveness.test.ts`; its calibration at that run: 1995 `market_pay`
+trades on `haven`, 1496 on `outpost`, and a final-tick `ore` price divergence of 1500 (500 vs
+2000) between the two islands.

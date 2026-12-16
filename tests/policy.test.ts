@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { type EnterpriseModule, stockOf } from '../src/core/enterprise';
 import { balance, totalMoney } from '../src/core/ledger';
+import { DEFAULT_ISLAND } from '../src/core/islands';
 import type { GoodConfig } from '../src/core/market';
 import { decideBotActions, stepBots, validatePolicy } from '../src/core/policy';
 import {
@@ -243,16 +244,16 @@ describe('policy: stepBots', () => {
     const applied = stepBots(world);
 
     expect(applied).toBe(2);
-    expect(world.market.buyOrders.map((order) => order.enterpriseId)).toEqual(['a', 'b']);
-    expect(world.market.buyOrders.map((order) => order.quantity)).toEqual([3, 4]);
+    expect(world.markets.get(DEFAULT_ISLAND)!.buyOrders.map((order) => order.enterpriseId)).toEqual(['a', 'b']);
+    expect(world.markets.get(DEFAULT_ISLAND)!.buyOrders.map((order) => order.quantity)).toEqual([3, 4]);
   });
 
   it('возвращает 0, когда политик нет', () => {
     const world = worldWith([bot('solo', 'acct-a')]);
 
     expect(stepBots(world)).toBe(0);
-    expect(world.market.buyOrders).toHaveLength(0);
-    expect(world.market.sellOrders).toHaveLength(0);
+    expect(world.markets.get(DEFAULT_ISLAND)!.buyOrders).toHaveLength(0);
+    expect(world.markets.get(DEFAULT_ISLAND)!.sellOrders).toHaveLength(0);
   });
 });
 

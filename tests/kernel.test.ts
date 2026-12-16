@@ -187,9 +187,9 @@ describe('kernel: runSystems', () => {
     runSystems(world, [system]);
 
     // Намерения исполнены по порядку массива: сначала a (3), затем b (4).
-    expect(world.market.buyOrders.map((order) => order.enterpriseId)).toEqual(['a', 'b']);
-    expect(world.market.buyOrders.map((order) => order.quantity)).toEqual([3, 4]);
-    expect(world.market.sellOrders).toHaveLength(0);
+    expect(world.markets.get(DEFAULT_ISLAND)!.buyOrders.map((order) => order.enterpriseId)).toEqual(['a', 'b']);
+    expect(world.markets.get(DEFAULT_ISLAND)!.buyOrders.map((order) => order.quantity)).toEqual([3, 4]);
+    expect(world.markets.get(DEFAULT_ISLAND)!.sellOrders).toHaveLength(0);
     expect(totalMoney(world.ledger)).toBe(0);
   });
 
@@ -211,7 +211,7 @@ describe('kernel: runSystems', () => {
     expect(received[0].type).toBe('placeOrder');
     expect(world.powerConsumedThisTick['custom']).toBe(1);
     // Свой apply заменил стандартное применение: заявок на рынке нет.
-    expect(world.market.buyOrders).toHaveLength(0);
+    expect(world.markets.get(DEFAULT_ISLAND)!.buyOrders).toHaveLength(0);
   });
 
   it('stepStage2 выполняет реестр: боты торгуют внутри того же тика, что и рынок', () => {

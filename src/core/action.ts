@@ -8,6 +8,9 @@
  * - `placeOrder` — заявка предприятия на рынок системы;
  * - `createContract` — контракт поставки между двумя предприятиями.
  *
+ * Заявка уходит только на рынок своего острова (GEO-04): предприятие торгует
+ * там, где стоит, и цену берёт с того же рынка.
+ *
  * Правила:
  * - `applyAction` не бросает исключений: отклонённое действие возвращает
  *   `{ ok: false, reason }` и не меняет мир;
@@ -29,8 +32,8 @@ import type { World } from './world';
  * Сборка такого мира — задача 3e (stage2.ts); здесь только требование к форме.
  */
 export interface ActionWorld extends World {
-  /** Рынок системы: цены, товары и заявки текущего тика. */
-  readonly market: Market;
+  /** Рынки по id острова: цены, товары и заявки текущего тика (DEFAULT_ISLAND — мир без островов). */
+  readonly markets: ReadonlyMap<string, Market>;
   /** Предприятия системы; порядок хранения свободный. */
   readonly enterprises: readonly Enterprise[];
   /** Контракты поставки; новые действия дописывают сюда. */
@@ -125,11 +128,18 @@ function applyPlaceOrder(world: ActionWorld, action: PlaceOrderAction): ActionRe
   if (!enterprise) return reject('unknown_enterprise');
   if (action.side !== 'buy' && action.side !== 'sell') return reject('bad_side');
   if (!isPositiveInt(action.quantity)) return reject('bad_quantity');
-  if (!world.market.goods.has(action.good)) return reject('unknown_good');
+
+  // Заявка идёт только на рынок острова предприятия; рынка нет — это
+  // нарушенная сборка мира (валидация сценария такого не допускает).
+  const market = world.markets.get(enterprise.island);
+  if (market === undefined) {
+    throw new Error(`action: у острова "${enterprise.island}" нет рынка`);
+  }
+  if (!market.goods.has(action.good)) return reject('unknown_good');
   if (!world.ledger.accounts.has(enterprise.accountId)) return reject('unknown_account');
 
   // Покупка у себя: у предприятия уже стоит встречная заявка на тот же товар.
-  const opposite = action.side === 'buy' ? world.market.sellOrders : world.market.buyOrders;
+  const opposite = action.side === 'buy' ? market.sellOrders : market.buyOrders;
   for (const order of opposite) {
     if (order.enterpriseId === enterprise.id && order.good === action.good) {
       return reject('self_trade');
@@ -137,7 +147,7 @@ function applyPlaceOrder(world: ActionWorld, action: PlaceOrderAction): ActionRe
   }
 
   if (action.side === 'buy') {
-    const price = world.market.prices.get(action.good) ?? 0;
+    const price = market.prices.get(action.good) ?? 0;
     const cost = action.quantity * price;
     if (balance(world.ledger, enterprise.accountId) < cost) return reject('no_money');
     const limit = storageLimit(enterprise, action.good);
@@ -148,7 +158,7 @@ function applyPlaceOrder(world: ActionWorld, action: PlaceOrderAction): ActionRe
     return reject('no_goods');
   }
 
-  submitOrder(world.market, {
+  submitOrder(market, {
     enterpriseId: enterprise.id,
     good: action.good,
     side: action.side,

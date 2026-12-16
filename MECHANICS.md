@@ -156,6 +156,60 @@ newPrice = oldPrice + oldPrice * (demand - supply) / max(demand, supply, 1) * ad
   `newPrice = oldPrice + delta`, then the price is clamped to `[floor, cap]`.
 - No commission at the market level; there is no self-trading.
 
+## Islands and routes
+
+Source: `src/core/geography.ts`, `src/core/islands.ts`, `src/core/stage2.ts`.
+
+- A stage2 scenario MAY declare `islands: [{ id, name?, kind? }]` and
+  `routes: [{ from, to, ticks }]` (`IslandConfig`, `RouteConfig`). `kind` is data only
+  (`'core' | 'frontier'`), never read by the tick loop. `routes` without `islands` is a
+  validation error. Both sections are validated by `validateGeography` at world creation;
+  violations throw `geography: …` (island id grammar violations throw `islands: …` from
+  `validateIslandId`).
+- Validation rules: `islands` is a non-empty array of objects with a string `id` matching the
+  island grammar (`^[a-z0-9][a-z0-9-]*$`) and no duplicate ids; `name` (if present) is a string;
+  `kind` (if present) is `'core'` or `'frontier'`. Each route names two **declared** islands,
+  `from !== to`, `ticks` is an integer `>= 1`, and no unordered pair of islands is declared twice
+  (`from|to` and `to|from` are the same route). `validateGeography` returns sorted copies
+  (islands by `compareId(id)`, routes by `from` then `to`).
+- **One market per island.** `world.markets` is a `Map<islandId, Market>` (inherited from
+  `ActionWorld`). A scenario without an `islands` section keeps exactly one market on
+  `DEFAULT_ISLAND` (`''`, `src/core/islands.ts`) and `world.geography === null`, so its step and
+  hashes are byte-identical to before. An islands scenario gets one market per declared island,
+  created in island-id order, all with the scenario's `goods` and price bounds.
+- **Routing rule (GEO-04).** An enterprise trades only on the market of its own island. The
+  island is the island of the enterprise's **account** (`account.island`, default
+  `DEFAULT_ISLAND`); in an islands scenario every account must name a declared island, otherwise
+  `createStage2World` throws. `applyAction` `placeOrder` and `decideBotActions` read
+  `world.markets.get(enterprise.island)`; `applyAction` maps a missing market to `bad_action`
+  (through its `try/catch`), `decideBotActions` treats a missing market as price `0`.
+- **Market system.** The `market` system (`stepMarkets`) steps every market in ascending island
+  id order (`compareId`), passing it only the enterprises of that island in world order. Order
+  books, prices and matching are therefore independent per island; `market_pay` stays the only
+  reason, and no new posting reason or action exists.
+- **Canonical shapes are conditional on geography.** `world.geography` is transient and is
+  **not** part of `stage2CanonicalState` — no new key, no `islands`/`routes` in the hash. Only the
+  shapes of the `prices` and order tuples change:
+
+| World | `prices` entry | order entry (`buyOrders`/`sellOrders`) |
+| --- | --- | --- |
+| no `islands` section | `[good, price]` | `[enterpriseId, good, side, quantity]` |
+| islands scenario | `[island, good, price]` | `[island, enterpriseId, good, side, quantity]` |
+
+  Entries are concatenated in ascending island id order; goods and orders inside a market keep
+  their existing sort (`compareId(good)` and `compareOrder`).
+- **Distances are immutable data.** `islandDistance(geography, from, to)` runs Dijkstra over the
+  undirected routes and returns the shortest distance in ticks, `0` for `from === to`, and `null`
+  for an unknown island or an unreachable one. An unknown id wins over `from === to`: an
+  undeclared island does not exist for the geography, so it returns `null`. Nothing in the tick
+  loop consumes distances — they exist for tests, reports and later slices.
+- **Scope boundary.** This slice is a skeleton: no cargo movement or arrival times, no
+  pay-on-delivery, no price knowledge or price lag between islands, no dead zones or blockades,
+  no freight, no per-island price bounds or treasuries, no cross-island orders. The wedge between
+  island prices is a reported metric (GEO-05), not an enforced invariant.
+- The scenario `data/scenarios/stage2-islands.json` exercises the slice (two islands `haven`
+  (core) and `outpost` (frontier), one route of 48 ticks, four enterprises per island).
+
 ## Contracts
 
 Source: `src/core/contracts.ts`.
@@ -377,6 +431,12 @@ Spec `corp-ownership` (the ownership register) leaves all six hashes **unchanged
 enters `stage2CanonicalState` as one extra key and only when it is non-empty, so scenarios without
 `ownership` rows serialize exactly as before. The new scenario `stage2-corp` and its liveness test
 `tests/corp-liveness.test.ts` pin their own hash (`9276d099`, seed 42, 1000 ticks) separately.
+
+Spec `geo-skeleton` (islands and routes) also leaves all six hashes **unchanged**: for a scenario
+without an `islands` section the single market sits on `DEFAULT_ISLAND` and the canonical tuple
+shapes stay `[good, price]` / `[enterpriseId, good, side, quantity]`, byte for byte as before;
+`geography` itself is transient and never hashed. The new scenario `stage2-islands` pins its own
+hash in `tests/islands-liveness.test.ts` (seed 42, 1000 ticks, `69d95c8f`) separately.
 
 Spec `share-market` (share market, slice 1) also leaves all six hashes **unchanged**: the `shares`
 system is opt-in and transient (`world.systems` never enters `stage2CanonicalState`) and no

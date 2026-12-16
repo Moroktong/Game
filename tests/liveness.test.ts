@@ -14,6 +14,7 @@ import { resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { DEFAULT_ISLAND } from '../src/core/islands';
 import { hhi, marketActiveShareFromAggregates, maxGrowthRatio } from '../src/core/metrics';
 import {
   createStage2World,
@@ -74,7 +75,7 @@ describe('stage2-live: north-star метрики живости (спека 1c)'
       const playerIds = allIds.filter((id) => kinds.get(id) === 'player');
 
       // Потолок parts читается из загруженного GoodConfig, а не из литерала.
-      const partsGood = world.market.goods.get('parts');
+      const partsGood = world.markets.get(DEFAULT_ISLAND)!.goods.get('parts');
       if (partsGood === undefined) {
         throw new Error('stage2-live: товар parts отсутствует в рынке сценария');
       }
@@ -90,7 +91,7 @@ describe('stage2-live: north-star метрики живости (спека 1c)'
         stepStage2(world);
 
         // Только копии: сэмплирование не мутирует мир.
-        const prices = new Map(world.market.prices);
+        const prices = new Map(world.markets.get(DEFAULT_ISLAND)!.prices);
         const balances = new Map(ledger.balances);
         const rejectedPostings = ledger.rejectedPostings;
 

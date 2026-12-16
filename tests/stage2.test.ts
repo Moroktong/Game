@@ -4,6 +4,7 @@ import { applyAction, type Action, type PlaceOrderAction } from '../src/core/act
 import { createContract, PERPETUAL, type Contract } from '../src/core/contracts';
 import { stockOf, type EnterpriseModule } from '../src/core/enterprise';
 import { balance, checkInvariant, totalMoney } from '../src/core/ledger';
+import { DEFAULT_ISLAND } from '../src/core/islands';
 import type { GoodConfig } from '../src/core/market';
 import {
   createStage2World,
@@ -180,7 +181,7 @@ describe('stage2: порядок тика', () => {
     expect(applyAction(world, buy('buyer', 'ore', 10))).toEqual({ ok: true, reason: 'ok' });
     expect(applyAction(world, sell('seller', 'ore', 10))).toEqual({ ok: true, reason: 'ok' });
     stepStage2(world);
-    expect(world.market.prices.get('ore')).toBe(100);
+    expect(world.markets.get(DEFAULT_ISLAND)!.prices.get('ore')).toBe(100);
     expect(balance(world.ledger, 'buyer-acct')).toBe(5000 - 10 * 100);
 
     // Тик 2: сделка по цене на начало тика (100), а новая цена 105 — после.
@@ -188,14 +189,14 @@ describe('stage2: порядок тика', () => {
     expect(applyAction(world, sell('seller', 'ore', 10))).toEqual({ ok: true, reason: 'ok' });
     stepStage2(world);
     expect(balance(world.ledger, 'buyer-acct')).toBe(5000 - 10 * 100 - 10 * 100);
-    expect(world.market.prices.get('ore')).toBe(105);
+    expect(world.markets.get(DEFAULT_ISLAND)!.prices.get('ore')).toBe(105);
 
     // Тик 3: сделка уже по цене 105.
     expect(applyAction(world, buy('buyer', 'ore', 1))).toEqual({ ok: true, reason: 'ok' });
     expect(applyAction(world, sell('seller', 'ore', 1))).toEqual({ ok: true, reason: 'ok' });
     stepStage2(world);
     expect(balance(world.ledger, 'buyer-acct')).toBe(5000 - 10 * 100 - 10 * 100 - 105);
-    expect(world.market.prices.get('ore')).toBe(105);
+    expect(world.markets.get(DEFAULT_ISLAND)!.prices.get('ore')).toBe(105);
     expect(totalMoney(world.ledger)).toBe(0);
   });
 });
@@ -389,7 +390,7 @@ describe('stage2: сценарий цепочки ore → metal → parts', () =
     // Добытчик поставляет 5 руды за 10 каждый тик.
     expect(balance(world.ledger, 'miner-acct')).toBe(100 * 50);
     // Рынок пересчитал цену по заявкам (заявок не было — цена не менялась).
-    expect(world.market.prices.get('ore')).toBe(100);
+    expect(world.markets.get(DEFAULT_ISLAND)!.prices.get('ore')).toBe(100);
     expect(world.contracts.every((c: Contract) => c.paymentsMade > 0)).toBe(true);
     expect(stage2StateHash(world)).toBe(stage2StateHash(world));
   });

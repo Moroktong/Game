@@ -117,27 +117,38 @@ function collectStage2Violations(world: Stage2World, tick: number, out: string[]
       out.push(`тик ${tick}: баланс ${id} не конечен`);
     }
   }
-  for (const [good, price] of world.market.prices) {
-    if (!Number.isFinite(price)) {
-      out.push(`тик ${tick}: цена ${good} не конечна`);
-    }
-  }
-  for (const [good, config] of world.market.goods) {
-    const fields: readonly (readonly [string, number])[] = [
-      ['basePrice', config.basePrice],
-      ['adjustRateBp', config.adjustRateBp],
-      ['floor', config.floor],
-      ['cap', config.cap],
-    ];
-    for (const [name, value] of fields) {
-      if (!Number.isFinite(value)) {
-        out.push(`тик ${tick}: ${good}.${name} не конечно`);
+  for (const [island, market] of world.markets) {
+    for (const [good, price] of market.prices) {
+      if (!Number.isFinite(price)) {
+        out.push(`тик ${tick}: цена ${island}.${good} не конечна`);
       }
     }
-  }
-  for (const order of [...world.market.buyOrders, ...world.market.sellOrders]) {
-    if (!Number.isFinite(order.quantity)) {
-      out.push(`тик ${tick}: количество заявки не конечно`);
+    for (const [good, config] of market.goods) {
+      const fields: readonly (readonly [string, number])[] = [
+        ['basePrice', config.basePrice],
+        ['adjustRateBp', config.adjustRateBp],
+        ['floor', config.floor],
+        ['cap', config.cap],
+      ];
+      for (const [name, value] of fields) {
+        if (!Number.isFinite(value)) {
+          out.push(`тик ${tick}: ${island}.${good}.${name} не конечно`);
+        }
+      }
+    }
+    // Заявка на рынке острова обязана принадлежать предприятию этого острова (GEO-04).
+    const islandEnterpriseIds = new Set(
+      world.enterprises
+        .filter((enterprise) => enterprise.island === island)
+        .map((enterprise) => enterprise.id),
+    );
+    for (const order of [...market.buyOrders, ...market.sellOrders]) {
+      if (!Number.isFinite(order.quantity)) {
+        out.push(`тик ${tick}: количество заявки не конечно`);
+      }
+      if (!islandEnterpriseIds.has(order.enterpriseId)) {
+        out.push(`тик ${tick}: заявка ${order.enterpriseId} на рынке чужого острова ${island}`);
+      }
     }
   }
   for (const enterprise of world.enterprises) {
@@ -166,7 +177,7 @@ function collectStage2Violations(world: Stage2World, tick: number, out: string[]
 }
 
 describe('инварианты: stage2-миры (seed 42, 1000 тиков)', () => {
-  for (const scenarioName of ['stage2', 'stage2-bots', 'stage2-live'] as const) {
+  for (const scenarioName of ['stage2', 'stage2-bots', 'stage2-live', 'stage2-islands'] as const) {
     it(
       `${scenarioName}: инварианты держатся после каждого тика`,
       () => {

@@ -6,6 +6,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { totalMoney } from '../src/core/ledger';
+import { DEFAULT_ISLAND } from '../src/core/islands';
+import type { IslandConfig, RouteConfig } from '../src/core/geography';
 import type { GoodConfig } from '../src/core/market';
 import {
   createStage2World,
@@ -40,6 +42,7 @@ function enterprises(): Stage2EnterpriseConfig[] {
 function scenario(
   scenarioGoods: readonly GoodConfig[],
   scenarioEnterprises: readonly Stage2EnterpriseConfig[],
+  extra: Partial<Stage2Scenario> = {},
 ): Stage2Scenario {
   return {
     id: 'stage2-validation-test',
@@ -48,7 +51,30 @@ function scenario(
     goods: scenarioGoods,
     accounts: accounts(),
     enterprises: scenarioEnterprises,
+    ...extra,
   };
+}
+
+/** Два объявленных острова для проверок секций islands/routes. */
+function islands(): IslandConfig[] {
+  return [{ id: 'haven' }, { id: 'outpost' }];
+}
+
+/** Счета островного сценария: по одному на объявленный остров. */
+function islandAccounts(): Stage2AccountConfig[] {
+  return [
+    { id: 'haven-acct', name: 'Haven account', kind: 'player', balance: 0, island: 'haven' },
+    { id: 'outpost-acct', name: 'Outpost account', kind: 'player', balance: 0, island: 'outpost' },
+  ];
+}
+
+/** Предприятия островного сценария: по одному на каждый счёт. */
+function islandEnterprises(): Stage2EnterpriseConfig[] {
+  const base = enterprises()[0];
+  return [
+    { ...base, id: 'haven-miner', accountId: 'haven-acct' },
+    { ...base, id: 'outpost-miner', accountId: 'outpost-acct' },
+  ];
 }
 
 describe('stage2: validation of scenario data', () => {
@@ -66,7 +92,89 @@ describe('stage2: validation of scenario data', () => {
     const world = createStage2World(scenario(goods(), enterprises()), 42);
     expect(world.enterprises.length).toBe(1);
     expect(world.enterprises[0].id).toBe('miner');
-    expect(world.market.goods.size).toBe(1);
+    expect(world.markets.get(DEFAULT_ISLAND)!.goods.size).toBe(1);
+    expect(world.geography).toBeNull();
+    expect(totalMoney(world.ledger)).toBe(0);
+  });
+});
+
+/** Отклонённые секции islands/routes: сообщение обязано начинаться с geography/islands. */
+function expectGeographyError(
+  scenarioIslands: unknown,
+  scenarioRoutes: unknown,
+  pattern: RegExp,
+): void {
+  const broken = scenario(goods(), islandEnterprises(), {
+    accounts: islandAccounts(),
+    islands: scenarioIslands as readonly IslandConfig[] | undefined,
+    routes: scenarioRoutes as readonly RouteConfig[] | undefined,
+  });
+  expect(() => createStage2World(broken, 42)).toThrow(pattern);
+}
+
+describe('stage2: validation of geography sections (spec geo-skeleton, D1)', () => {
+  it('rejects an empty islands section', () => {
+    expectGeographyError([], undefined, /секция islands пуста/);
+  });
+
+  it('rejects routes declared without islands', () => {
+    expectGeographyError(undefined, [{ from: 'haven', to: 'outpost', ticks: 48 }], /routes задана без секции islands/);
+  });
+
+  it('rejects an island id that fails the island grammar', () => {
+    expectGeographyError([{ id: 'Haven' }, { id: 'outpost' }], undefined, /islands: недопустимый id острова/);
+  });
+
+  it('rejects a scenario that declares the same island twice', () => {
+    expectGeographyError([{ id: 'haven' }, { id: 'haven' }], undefined, /объявлен дважды/);
+  });
+
+  it('rejects a route to an undeclared island', () => {
+    expectGeographyError(islands(), [{ from: 'haven', to: 'nowhere', ticks: 48 }], /необъявленный остров "nowhere"/);
+  });
+
+  it('rejects a route from an island to itself', () => {
+    expectGeographyError(islands(), [{ from: 'haven', to: 'haven', ticks: 48 }], /ведёт сам в себя/);
+  });
+
+  it('rejects non-positive and non-integer route ticks', () => {
+    expectGeographyError(islands(), [{ from: 'haven', to: 'outpost', ticks: 0 }], /ticks должно быть целым/);
+    expectGeographyError(islands(), [{ from: 'haven', to: 'outpost', ticks: 1.5 }], /ticks должно быть целым/);
+  });
+
+  it('rejects the same route pair declared twice in reverse order', () => {
+    expectGeographyError(
+      islands(),
+      [
+        { from: 'haven', to: 'outpost', ticks: 48 },
+        { from: 'outpost', to: 'haven', ticks: 24 },
+      ],
+      /объявлен дважды/,
+    );
+  });
+
+  it('rejects an account without an island in an islands scenario', () => {
+    const broken = scenario(goods(), islandEnterprises(), { islands: islands(), accounts: accounts() });
+    expect(() => createStage2World(broken, 42)).toThrow(/не указывает остров из секции islands/);
+  });
+
+  it('rejects an account on an island not declared in the islands section', () => {
+    const accounts_: Stage2AccountConfig[] = [
+      { id: 'haven-acct', name: 'Haven account', kind: 'player', balance: 0, island: 'haven' },
+      { id: 'nowhere-acct', name: 'Nowhere account', kind: 'player', balance: 0, island: 'nowhere' },
+    ];
+    const broken = scenario(goods(), islandEnterprises(), { islands: islands(), accounts: accounts_ });
+    expect(() => createStage2World(broken, 42)).toThrow(/не указывает остров из секции islands/);
+  });
+
+  it('builds a minimal islands scenario with one market per declared island', () => {
+    const world = createStage2World(
+      scenario(goods(), islandEnterprises(), { islands: islands(), accounts: islandAccounts() }),
+      42,
+    );
+    expect([...world.markets.keys()]).toEqual(['haven', 'outpost']);
+    expect(world.geography).not.toBeNull();
+    expect(world.enterprises.map((enterprise) => enterprise.island)).toEqual(['haven', 'outpost']);
     expect(totalMoney(world.ledger)).toBe(0);
   });
 });

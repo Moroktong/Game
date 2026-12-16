@@ -10,10 +10,15 @@
  *   3. enterprises — предприятия производят по своим источникам энергии;
  *   4. contracts   — контракты по своей цене из договора получают товар
  *      раньше открытой торговли;
- *   5. market      — рынок исполняет заявки по цене на начало тика и
- *      пересчитывает цену в конце по заявкам этого тика (действует со
+ *   5. market      — рынки исполняют заявки по цене на начало тика и
+ *      пересчитывают цену в конце по заявкам этого тика (действует со
  *      следующего тика);
  *   6. sinks       — экономические стоки (налог, upkeep, energy_pay) в конце тика.
+ *
+ * Рынков столько же, сколько островов (src/core/geography.ts): у сценария без
+ * секции islands рынок один — на острове по умолчанию (DEFAULT_ISLAND), и шаг
+ * идёт байт в байт как раньше. Предприятие торгует только на рынке своего
+ * острова; расстояния маршрутов — неизменяемые данные и в шаге не участвуют.
  *
  * Случайности и часов здесь нет: шаг зависит только от состояния мира и
  * действий, поэтому одинаковый seed и одинаковый список действий дают
@@ -43,7 +48,7 @@ import {
   type Enterprise,
   type EnterpriseConfig,
 } from './enterprise';
-import { createMarket, stepMarket, type GoodConfig, type Order } from './market';
+import { createMarket, stepMarket, type GoodConfig, type Market, type Order } from './market';
 import { createContract, PERPETUAL, stepContracts, type Contract } from './contracts';
 import { stepBots, validatePolicy, type BotPolicy, type BotWorld } from './policy';
 import { parseSinkRates, stepSinks, type SinkRates, type SinkRatesInput } from './sinks';
@@ -53,6 +58,12 @@ import {
   validateAccountIds,
   validateIslandId,
 } from './islands';
+import {
+  validateGeography,
+  type Geography,
+  type IslandConfig,
+  type RouteConfig,
+} from './geography';
 import { runSystems, validateFlags, type MechanicsSystem } from './systems';
 import {
   createOwnership,
@@ -122,6 +133,14 @@ export interface Stage2Scenario extends CoreScenario {
   /** Доли предприятий-держателей; не задано — реестр пуст. */
   readonly ownership?: readonly OwnershipRow[];
   /**
+   * Острова сценария (spec geo-skeleton): секция задана — мир островной,
+   * у каждого острова свой рынок и свои цены. Не задано — один рынок на
+   * острове по умолчанию (DEFAULT_ISLAND), поведение как раньше.
+   */
+  readonly islands?: readonly IslandConfig[];
+  /** Маршруты между островами (данные); без секции islands — ошибка валидации. */
+  readonly routes?: readonly RouteConfig[];
+  /**
    * Рынок долей (spec/share-market): инвесторы, окно прибыли, интервал, лот и
    * компании. Не задано — системы «shares» в реестре мира нет и шаг не меняется.
    */
@@ -142,6 +161,12 @@ export interface Stage2World extends BotWorld {
    * Реестр долей. В каноническое состояние входит только при наличии записей.
    */
   readonly ownership: Ownership;
+  /**
+   * География мира (острова и маршруты); null — сценарий без секции islands.
+   * Временное поле: в каноническое состояние (stage2CanonicalState) не входит,
+   * но включает островную форму канонических кортежей цен и заявок.
+   */
+  readonly geography: Geography | null;
   /**
    * Мощность, потреблённая предприятиями за текущий тик (id предприятия → мощность).
    * Временное поле: в каноническое состояние (stage2CanonicalState) не входит.
@@ -194,6 +219,16 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
   const world = createWorld(scenario, seed);
   const flags = validateFlags(scenario.flags ?? {});
 
+  // География (spec geo-skeleton): секция islands делает мир островным.
+  // Нет ни islands, ни routes — географии нет, рынок один на DEFAULT_ISLAND.
+  const geography =
+    scenario.islands !== undefined || scenario.routes !== undefined
+      ? validateGeography(scenario.islands, scenario.routes)
+      : null;
+  const declaredIslands = new Set<string>(
+    (geography?.islands ?? []).map((island) => island.id),
+  );
+
   openAccount(world.ledger, { id: MINT_ACCOUNT_ID, name: 'Эмиссия', kind: 'mint' });
 
   // Пространство имён счетов: id острова (если задан) становится префиксом
@@ -201,6 +236,7 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
   const seenAccounts = new Set<string>();
   const effectiveAccountIds: string[] = [];
   const accountIdByRaw = new Map<string, string>();
+  const islandByRawAccount = new Map<string, string>();
   for (const account of scenario.accounts) {
     if (account.id === MINT_ACCOUNT_ID) {
       throw new Error(`stage2: счёт "${MINT_ACCOUNT_ID}" открывается автоматически`);
@@ -214,6 +250,14 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
     if (island !== DEFAULT_ISLAND) {
       validateIslandId(island);
     }
+    // В островном мире каждый счёт обязан стоять на объявленном острове:
+    // иначе его предприятию негде торговать.
+    if (geography !== null && !declaredIslands.has(island)) {
+      throw new Error(
+        `stage2: сценарий "${scenario.id}" счёт "${account.id}" не указывает остров из секции islands ("${island}")`,
+      );
+    }
+    islandByRawAccount.set(account.id, island);
     const effectiveId = islandAccountId(island, account.id);
     accountIdByRaw.set(account.id, effectiveId);
     effectiveAccountIds.push(effectiveId);
@@ -229,7 +273,19 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
     );
   }
 
-  const market = createMarket({ goods: scenario.goods });
+  // Один рынок на остров: у сценария без островов — единственный рынок на
+  // DEFAULT_ISLAND; у островного — по рынку на каждый объявленный остров
+  // (острова geography отсортированы по id). Товары и границы цен пока одни
+  // и те же для всех островов.
+  const marketConfig = { goods: scenario.goods };
+  const markets = new Map<string, Market>();
+  if (geography === null) {
+    markets.set(DEFAULT_ISLAND, createMarket(marketConfig));
+  } else {
+    for (const island of geography.islands) {
+      markets.set(island.id, createMarket(marketConfig));
+    }
+  }
   const sources = new Map<string, readonly EnergySource[]>();
   const enterprises: Enterprise[] = [];
   const seenEnterprises = new Set<string>();
@@ -253,10 +309,13 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
         `stage2: у предприятия "${config.id}" нет счёта "${config.accountId}"`,
       );
     }
+    // Остров предприятия — остров его счёта: на нём же оно торгует (GEO-04).
+    const island = islandByRawAccount.get(config.accountId) ?? DEFAULT_ISLAND;
     enterprises.push(
       createEnterprise({
         id: config.id,
         accountId,
+        island,
         stock: config.stock,
         modules: config.modules,
       }),
@@ -369,7 +428,8 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
 
   return {
     ...world,
-    market,
+    markets,
+    geography,
     enterprises,
     contracts,
     ownership,
@@ -513,7 +573,7 @@ const DEFAULT_SYSTEMS: readonly MechanicsSystem[] = [
   {
     id: 'market',
     step: (world) => {
-      stepMarket(world.market, world.enterprises, world.ledger, world.tick);
+      stepMarkets(world);
     },
   },
   {
@@ -523,6 +583,24 @@ const DEFAULT_SYSTEMS: readonly MechanicsSystem[] = [
     },
   },
 ];
+
+/**
+ * Система «market»: каждый рынок исполняет заявки предприятий своего острова.
+ * Рынки обходятся по возрастанию id острова (compareId), предприятия острова —
+ * в порядке мира. У мира без островов рынок один (DEFAULT_ISLAND) и в него
+ * попадают все предприятия, то есть шаг идёт байт в байт как раньше.
+ */
+function stepMarkets(world: Stage2World): void {
+  const islands = [...world.markets.keys()].sort(compareId);
+  for (const island of islands) {
+    const market = world.markets.get(island);
+    if (market === undefined) continue;
+    const islandEnterprises = world.enterprises.filter(
+      (enterprise) => enterprise.island === island,
+    );
+    stepMarket(market, islandEnterprises, world.ledger, world.tick);
+  }
+}
 
 /**
  * Система «enterprises»: предприятия по возрастанию id производят по своим
@@ -595,14 +673,19 @@ function compareOrder(left: Order, right: Order): number {
 /**
  * Канонический вид динамического состояния этапа 2: тик, seed, rng, балансы,
  * проводки, цены, склады предприятий, заявки и контракты. Реестр долей идёт
- * последним ключом и только когда он не пуст. Сценарий и источники
- * энергии — неизменяемый вход, в хеш не входят.
+ * последним ключом и только когда он не пуст. Сценарий, источники энергии и
+ * география — неизменяемый вход, в хеш не входят.
+ *
+ * Форма цен и заявок зависит от мира: без островов — `[good, price]` и
+ * `[enterpriseId, good, side, quantity]` байт в байт как раньше; в островном
+ * мире — `[island, good, price]` и `[island, enterpriseId, good, side, quantity]`.
+ * Новых ключей нет, порядок ключей прежний.
  */
 export function stage2CanonicalState(world: Stage2World): string {
   const ledger = world.ledger;
   const enterprises = [...world.enterprises].sort((a, b) => compareId(a.id, b.id));
-  const buyOrders = [...world.market.buyOrders].sort(compareOrder);
-  const sellOrders = [...world.market.sellOrders].sort(compareOrder);
+  const markets = [...world.markets.entries()].sort(([a], [b]) => compareId(a, b));
+  const islandsMode = world.geography !== null;
   const contracts = [...world.contracts].sort((a, b) => {
     const byFrom = compareId(a.from, b.from);
     if (byFrom !== 0) return byFrom;
@@ -617,6 +700,34 @@ export function stage2CanonicalState(world: Stage2World): string {
     order.side,
     order.quantity,
   ];
+  const islandOrderTuple = (
+    island: string,
+    order: Order,
+  ): [string, string, string, string, number] => [
+    island,
+    order.enterpriseId,
+    order.good,
+    order.side,
+    order.quantity,
+  ];
+
+  // Рынки уже отсортированы по id острова, товары и заявки внутри рынка —
+  // по своим правилам; конкатенация даёт порядок (остров, ключ внутри).
+  const prices: unknown[] = [];
+  const buyOrders: unknown[] = [];
+  const sellOrders: unknown[] = [];
+  for (const [island, market] of markets) {
+    const sortedPrices = [...market.prices.entries()].sort(([a], [b]) => compareId(a, b));
+    for (const [good, price] of sortedPrices) {
+      prices.push(islandsMode ? [island, good, price] : [good, price]);
+    }
+    for (const order of [...market.buyOrders].sort(compareOrder)) {
+      buyOrders.push(islandsMode ? islandOrderTuple(island, order) : orderTuple(order));
+    }
+    for (const order of [...market.sellOrders].sort(compareOrder)) {
+      sellOrders.push(islandsMode ? islandOrderTuple(island, order) : orderTuple(order));
+    }
+  }
 
   const canonical: Record<string, unknown> = {
     tick: world.tick,
@@ -625,17 +736,15 @@ export function stage2CanonicalState(world: Stage2World): string {
     balances: accountIds(ledger).map((id) => [id, balance(ledger, id)]),
     postings: ledger.postings,
     rejected: ledger.rejectedPostings,
-    prices: [...world.market.prices.entries()]
-      .sort(([a], [b]) => compareId(a, b))
-      .map(([good, price]) => [good, price]),
+    prices,
     enterprises: enterprises.map((e) => [
       e.id,
       Object.keys(e.stock)
         .sort(compareId)
         .map((good) => [good, e.stock[good]]),
     ]),
-    buyOrders: buyOrders.map(orderTuple),
-    sellOrders: sellOrders.map(orderTuple),
+    buyOrders,
+    sellOrders,
     contracts: contracts.map((c) => [
       c.from,
       c.to,

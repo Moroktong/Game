@@ -18,6 +18,7 @@ import {
   totalMoney,
   type Ledger,
 } from '../src/core/ledger';
+import { DEFAULT_ISLAND } from '../src/core/islands';
 import { createMarket, stepMarket, type GoodConfig, type Market } from '../src/core/market';
 import { createWorld } from '../src/core/world';
 
@@ -74,7 +75,7 @@ function createTestWorld(seed = 42): ActionWorld {
   world.ledger = ledger;
   return {
     ...world,
-    market: createTestMarket(),
+    markets: new Map([[DEFAULT_ISLAND, createTestMarket()]]),
     enterprises,
     contracts: [],
   };
@@ -86,9 +87,9 @@ function snapshot(world: ActionWorld): string {
     tick: world.tick,
     balances: accountIds(world.ledger).map((id) => [id, balance(world.ledger, id)]),
     postings: world.ledger.postings,
-    prices: [...world.market.prices.entries()].sort(),
-    buy: world.market.buyOrders.map((o) => [o.enterpriseId, o.good, o.side, o.quantity]),
-    sell: world.market.sellOrders.map((o) => [o.enterpriseId, o.good, o.side, o.quantity]),
+    prices: [...world.markets.get(DEFAULT_ISLAND)!.prices.entries()].sort(),
+    buy: world.markets.get(DEFAULT_ISLAND)!.buyOrders.map((o) => [o.enterpriseId, o.good, o.side, o.quantity]),
+    sell: world.markets.get(DEFAULT_ISLAND)!.sellOrders.map((o) => [o.enterpriseId, o.good, o.side, o.quantity]),
     contracts: world.contracts.map((c) => ({
       from: c.from,
       to: c.to,
@@ -137,8 +138,8 @@ describe('applyAction: placeOrder', () => {
     const world = createTestWorld();
     const result = applyAction(world, buy('buyer', 'ore', 5));
     expect(result).toEqual({ ok: true, reason: 'ok' });
-    expect(world.market.buyOrders).toHaveLength(1);
-    expect(world.market.buyOrders[0]).toMatchObject({
+    expect(world.markets.get(DEFAULT_ISLAND)!.buyOrders).toHaveLength(1);
+    expect(world.markets.get(DEFAULT_ISLAND)!.buyOrders[0]).toMatchObject({
       enterpriseId: 'buyer',
       good: 'ore',
       side: 'buy',
@@ -154,7 +155,7 @@ describe('applyAction: placeOrder', () => {
     const world = createTestWorld();
     const result = applyAction(world, sell('seller', 'ore', 5));
     expect(result).toEqual({ ok: true, reason: 'ok' });
-    expect(world.market.sellOrders).toHaveLength(1);
+    expect(world.markets.get(DEFAULT_ISLAND)!.sellOrders).toHaveLength(1);
     expect(stockOf(world.enterprises[1], 'ore')).toBe(10);
   });
 
@@ -162,7 +163,12 @@ describe('applyAction: placeOrder', () => {
     const world = createTestWorld();
     applyAction(world, buy('buyer', 'ore', 5));
     applyAction(world, sell('seller', 'ore', 5));
-    stepMarket(world.market, world.enterprises, world.ledger, world.tick + 1);
+    stepMarket(
+      world.markets.get(DEFAULT_ISLAND)!,
+      world.enterprises,
+      world.ledger,
+      world.tick + 1,
+    );
     expect(stockOf(world.enterprises[0], 'ore')).toBe(5);
     expect(stockOf(world.enterprises[1], 'ore')).toBe(5);
     expect(balance(world.ledger, 'buyer-acct')).toBe(10000 - 5 * 1200);
@@ -175,7 +181,7 @@ describe('applyAction: placeOrder', () => {
     const before = snapshot(world);
     const result = applyAction(world, buy('poor', 'ore', 5)); // 5 * 1200 = 6000 > 500
     expect(result).toEqual({ ok: false, reason: 'no_money' });
-    expect(world.market.buyOrders).toHaveLength(0);
+    expect(world.markets.get(DEFAULT_ISLAND)!.buyOrders).toHaveLength(0);
     expect(snapshot(world)).toBe(before);
   });
 
@@ -184,7 +190,7 @@ describe('applyAction: placeOrder', () => {
     const before = snapshot(world);
     const result = applyAction(world, sell('seller', 'ore', 100));
     expect(result).toEqual({ ok: false, reason: 'no_goods' });
-    expect(world.market.sellOrders).toHaveLength(0);
+    expect(world.markets.get(DEFAULT_ISLAND)!.sellOrders).toHaveLength(0);
     expect(snapshot(world)).toBe(before);
   });
 
@@ -193,7 +199,7 @@ describe('applyAction: placeOrder', () => {
     const before = snapshot(world);
     const result = applyAction(world, buy('full', 'ore', 6)); // 95 + 6 > 100, денег хватает
     expect(result).toEqual({ ok: false, reason: 'no_space' });
-    expect(world.market.buyOrders).toHaveLength(0);
+    expect(world.markets.get(DEFAULT_ISLAND)!.buyOrders).toHaveLength(0);
     expect(snapshot(world)).toBe(before);
   });
 
@@ -206,7 +212,7 @@ describe('applyAction: placeOrder', () => {
     const result = applyAction(world, buy('seller', 'ore', 2));
     expect(result).toEqual({ ok: false, reason: 'self_trade' });
     // Встречная заявка не добавилась.
-    expect(world.market.buyOrders).toHaveLength(0);
+    expect(world.markets.get(DEFAULT_ISLAND)!.buyOrders).toHaveLength(0);
     expect(snapshot(world)).toBe(before);
   });
 });
@@ -236,7 +242,7 @@ describe('applyAction: проверка данных заявки', () => {
         reason: 'bad_quantity',
       });
     }
-    expect(world.market.buyOrders).toHaveLength(0);
+    expect(world.markets.get(DEFAULT_ISLAND)!.buyOrders).toHaveLength(0);
   });
 
   it('неизвестная сторона заявки отклоняется', () => {

@@ -11,6 +11,7 @@ import { aggregateTotals } from '../src/core/aggregates';
 import { PERPETUAL } from '../src/core/contracts';
 import { stockOf, type Enterprise, type EnterpriseModule } from '../src/core/enterprise';
 import { balance, checkInvariant, totalMoney } from '../src/core/ledger';
+import { DEFAULT_ISLAND } from '../src/core/islands';
 import type { GoodConfig } from '../src/core/market';
 import {
   createStage2World,
@@ -261,7 +262,7 @@ describe('sinks: money flow', () => {
 
     // The first tick trades at the base price of 100 cents, demand equals
     // supply, so the price stays there: tax = round(100 * 500 / 10000) = 5.
-    expect(world.market.prices.get('ore')).toBe(100);
+    expect(world.markets.get(DEFAULT_ISLAND)!.prices.get('ore')).toBe(100);
     expect(world.ledger.byReason.tax).toBe(1);
     expect(world.ledger.byReason.market_pay).toBe(1);
     expect(balance(world.ledger, 'treasury-acct')).toBe(5);

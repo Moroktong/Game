@@ -22,6 +22,7 @@ import {
   type PowerRequest,
   type Stock,
 } from './energy';
+import { DEFAULT_ISLAND } from './islands';
 
 /** Модуль производства: входы и выходы за один тик, потребность в мощности. */
 export interface ProductionModule {
@@ -49,6 +50,11 @@ export interface Enterprise {
   readonly id: string;
   /** id счёта предприятия в книге проводок. */
   readonly accountId: string;
+  /**
+   * Остров предприятия: рынок своего острова (src/core/geography.ts).
+   * Не задан в описании — DEFAULT_ISLAND (''), один общий рынок.
+   */
+  readonly island: string;
   /** Товар → целое количество. Нет ключа — ноль. */
   stock: Stock;
   /** Модули; порядок хранения свободный, шаг сортирует их по id. */
@@ -58,6 +64,8 @@ export interface Enterprise {
 export interface EnterpriseConfig {
   readonly id: string;
   readonly accountId: string;
+  /** Остров предприятия; не задан — DEFAULT_ISLAND. */
+  readonly island?: string;
   readonly stock?: Readonly<Stock>;
   readonly modules?: readonly EnterpriseModule[];
 }
@@ -119,6 +127,7 @@ export function createEnterprise(config: EnterpriseConfig): Enterprise {
   return {
     id: config.id,
     accountId: config.accountId,
+    island: config.island ?? DEFAULT_ISLAND,
     stock,
     modules: (config.modules ?? []).slice(),
   };

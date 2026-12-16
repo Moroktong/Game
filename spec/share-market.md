@@ -143,10 +143,17 @@ Functions (all deterministic, no randomness, no `world.rng`):
 - Start from `data/scenarios/stage2-corp.json` VERBATIM, changing only `id` to
   `"stage2-shares"` and `name` to `"Stage 2 share market"`. Goods, accounts,
   enterprises and `ownership` rows stay byte-identical (totalHeldBp 21100).
-- Add per-enterprise `policy` keys so the goods economy is live: mines sell ore,
-  smelter-1 buys ore and sells metal, factory-1 buys metal and sells parts. Reuse
-  the numeric thresholds from `data/scenarios/stage2.json` for the matching goods.
-  `holding-1` gets NO policy.
+- Per-enterprise policies: copy the `policy` blocks verbatim from
+  `data/scenarios/stage2-bots.json` for `mine-1`, `mine-2`, `smelter-1`,
+  `factory-1` (mines: buy parts upTo 20, sell ore; smelter: buy ore upTo 40,
+  sell metal sellAbove 10 reserve 5; factory: buy metal upTo 30, sell parts
+  sellAbove 4 reserve 2; `holding-1` has no policy), with exactly one change:
+  the mines' ore sell policy is `sellAbove: 9, reserve: 0` (stage2-bots has
+  `sellAbove: 20, reserve: 10`). Rationale: `stage2-corp` mines start with ore
+  stock 10; with stage2-bots thresholds the sellable amount is 0 forever and
+  the goods chain never starts (0 `market_pay` in 1000 ticks, only 25
+  emission-window share deals). With the change the chain is live (probe: 667
+  `market_pay`, 108 share deals per 1000 ticks, seed 42).
 - Add the top-level section:
 
 ```json
@@ -191,10 +198,20 @@ Cover at minimum:
   `'acc-holding-1'` (every deal touches that account exactly once) MUST be ≥ 40.
   If the actual count is < 40, STOP and report a deviation — do not tune the
   scenario or the thresholds to force the number.
+- Liveness dynamics: during the first `windowTicks` the emission-start balances keep
+  company operating profit positive, so the investor buys until its cash is
+  exhausted; afterwards the live goods economy keeps profits non-zero and
+  profit-sign alternation drives further deals (sells refill the investor's cash,
+  enabling later buys). Probe on the final scenario shape: ~108 deals per 1000
+  ticks, seed 42. The bar `deals >= 40` keeps margin against implementation-detail
+  drift. If the observed count is < 40, STOP and report a deviation — never tune
+  thresholds or the bar to pass.
 - Conservation: `totalHeldBp === 21100` on every tick (same ownership base as
   stage2-corp).
 - Determinism: freeze `EXPECTED_FINAL_HASH` (canonical state hash, seed 42) in the
-  test file; a seed-43 run must produce a different hash.
+  test file; a seed-43 run must produce a different hash. `EXPECTED_FINAL_HASH` is
+  the hash observed on the final committed scenario (indicative probe value
+  `f5c4cebb`; freeze the value the actual test run prints).
 
 ### 3.6 Docs
 

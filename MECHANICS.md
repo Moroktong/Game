@@ -214,6 +214,13 @@ this tick, reason `energy_pay`. Zero amounts are not posted. A scenario with any
 declare exactly one treasury account. Sinks never overdraw: a posting that would make a non-mint
 account negative is rejected and counted in rejectedPostings.
 
+## Scenario contracts
+
+**§Scenario contracts.** A stage2 scenario MAY define a top-level `contracts` array. Each entry
+`{from, to, good, quantityPerPeriod, pricePerUnit, periodTicks, totalPayments?}` is applied at world
+creation, in array order, with exactly the semantics of the `createContract` action; omitted
+`totalPayments` means PERPETUAL (-1). Seeding does not check enterprise solvency.
+
 ## Invariants
 
 - The sum of all balances, including `mint`, is `0` (`totalMoney(ledger) === 0`); `checkInvariant`

@@ -40,7 +40,7 @@ import {
   type EnterpriseConfig,
 } from './enterprise';
 import { createMarket, stepMarket, type GoodConfig, type Order } from './market';
-import { stepContracts } from './contracts';
+import { createContract, PERPETUAL, stepContracts, type Contract } from './contracts';
 import { validatePolicy, type BotPolicy, type BotWorld } from './policy';
 import { parseSinkRates, stepSinks, type SinkRates, type SinkRatesInput } from './sinks';
 
@@ -53,6 +53,18 @@ export interface Stage2AccountConfig {
   readonly balance: number;
 }
 
+/** Контракт из сценария: поля как у действия createContract, период задан как periodTicks. */
+export interface Stage2ContractConfig {
+  readonly from: string;
+  readonly to: string;
+  readonly good: string;
+  readonly quantityPerPeriod: number;
+  readonly pricePerUnit: number;
+  readonly periodTicks: number;
+  /** Число платежей; не задано — PERPETUAL (-1), бессрочный. */
+  readonly totalPayments?: number;
+}
+
 /** Предприятие сценария: описание enterprise.ts плюс источники энергии и политика бота. */
 export interface Stage2EnterpriseConfig extends EnterpriseConfig {
   /** Источники энергии на тик; не задано — предприятие без энергии. */
@@ -61,11 +73,13 @@ export interface Stage2EnterpriseConfig extends EnterpriseConfig {
   readonly policy?: BotPolicy;
 }
 
-/** Данные сценария этапа 2: ядро плюс товары, счета и предприятия. */
+/** Данные сценария этапа 2: ядро плюс товары, счета, предприятия и договоры. */
 export interface Stage2Scenario extends CoreScenario {
   readonly goods: readonly GoodConfig[];
   readonly accounts: readonly Stage2AccountConfig[];
   readonly enterprises: readonly Stage2EnterpriseConfig[];
+  /** Договоры, засеваемые при создании мира; не задано — контрактов нет. */
+  readonly contracts?: readonly Stage2ContractConfig[];
   /** Ставки экономических стоков; не задано — стоки выключены. */
   readonly sinks?: SinkRatesInput;
 }
@@ -87,11 +101,17 @@ export interface Stage2World extends BotWorld {
   powerConsumedThisTick: Record<string, number>;
 }
 
+/** Проверяет, что целое число положительное (для количества, цены, периода). */
+function isPositiveInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0;
+}
+
 /**
  * Создаёт мир этапа 2 из сценария.
  * Открывает счёт mint, затем счета сценария (эмиссией), создаёт рынок и
- * предприятия. Контракты и заявки в сценарии не создаёт: их вносят действия.
- * Собирает и валидирует политики ботов из предприятий с policy.
+ * предприятия. Контракты из массива contracts сценария засеваются в том же
+ * порядке тем же путём, что и действие createContract; заявки вносят только
+ * действия. Собирает и валидирует политики ботов из предприятий с policy.
  */
 export function createStage2World(scenario: Stage2Scenario, seed: number): Stage2World {
   if (scenario.goods.length === 0) {
@@ -172,11 +192,74 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
     }
   }
 
+  const contracts: Contract[] = [];
+  const contractConfigs = scenario.contracts ?? [];
+  for (let index = 0; index < contractConfigs.length; index += 1) {
+    const config = contractConfigs[index];
+    const label = `contracts[${index}]`;
+    if (!seenEnterprises.has(config.from)) {
+      throw new Error(
+        `stage2: scenario "${scenario.id}" ${label} from unknown enterprise "${config.from}"`,
+      );
+    }
+    if (!seenEnterprises.has(config.to)) {
+      throw new Error(
+        `stage2: scenario "${scenario.id}" ${label} to unknown enterprise "${config.to}"`,
+      );
+    }
+    if (config.from === config.to) {
+      throw new Error(
+        `stage2: scenario "${scenario.id}" ${label} supplier and recipient are the same enterprise "${config.from}"`,
+      );
+    }
+    if (typeof config.good !== 'string' || config.good === '') {
+      throw new Error(`stage2: scenario "${scenario.id}" ${label} good must be a non-empty string`);
+    }
+    if (!goodIds.has(config.good)) {
+      throw new Error(
+        `stage2: scenario "${scenario.id}" ${label} unknown good "${config.good}"`,
+      );
+    }
+    if (!isPositiveInt(config.quantityPerPeriod)) {
+      throw new Error(
+        `stage2: scenario "${scenario.id}" ${label} quantityPerPeriod must be a positive integer`,
+      );
+    }
+    if (!isPositiveInt(config.pricePerUnit)) {
+      throw new Error(
+        `stage2: scenario "${scenario.id}" ${label} pricePerUnit must be a positive integer`,
+      );
+    }
+    if (!isPositiveInt(config.periodTicks)) {
+      throw new Error(
+        `stage2: scenario "${scenario.id}" ${label} periodTicks must be a positive integer`,
+      );
+    }
+    const totalPayments = config.totalPayments ?? PERPETUAL;
+    if (totalPayments !== PERPETUAL && !isPositiveInt(totalPayments)) {
+      throw new Error(
+        `stage2: scenario "${scenario.id}" ${label} totalPayments must be -1 or a positive integer`,
+      );
+    }
+    contracts.push(
+      createContract({
+        from: config.from,
+        to: config.to,
+        good: config.good,
+        quantityPerPeriod: config.quantityPerPeriod,
+        pricePerUnit: config.pricePerUnit,
+        period: config.periodTicks,
+        paymentCount: totalPayments,
+        createdAtTick: world.tick,
+      }),
+    );
+  }
+
   return {
     ...world,
     market,
     enterprises,
-    contracts: [],
+    contracts,
     sources,
     policies,
     sinks,

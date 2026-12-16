@@ -287,7 +287,9 @@ separate mechanics of §17 item 6 are not part of the stage 2 core.
 (placeOrder, createContract). Creating the world from a scenario (createStage2World: accounts by
 emission, market, enterprises) is initialization, not an action; contracts and orders are not set in
 the scenario. The `player` account kind is used by bots as well: it is the name of the account kind
-from stage 1, not a privilege; there is no special player code.
+from stage 1, not a privilege; there is no special player code. Superseded by ADR 21 for contracts: a
+stage 2 scenario may seed `contracts[]` via the same `createContract` path; orders are still not set
+in the scenario.
 
 **Status.** §17a was confirmed by the architect on 2026-12-12 with the clarifications above.
 
@@ -341,3 +343,29 @@ of zero keep every existing baseline hash bit-identical. Charging at the end of 
 order deterministic and lets the tax read the tick's own `market_pay` aggregates. Power is a
 distributed capability in `energy.ts`, not a traded good, so a charge per consumed unit independent
 of the source is the honest model until energy becomes tradeable.
+
+## 21. stage2-live: the stage 1 liveness world, scenario-seeded contracts
+
+Task 1b, spec 1b.
+
+**Decision.** `data/scenarios/stage2-live.json` is the stage 1 liveness world: 50 enterprises
+(22 mines, 15 smelters, 12 factories, 1 external consumer), seeded long-term `contracts[]`, sinks
+enabled. A stage 2 scenario may define a top-level `contracts` array; each entry
+`{from, to, good, quantityPerPeriod, pricePerUnit, periodTicks, totalPayments?}` is applied at world
+creation, in array order, with exactly the semantics of the `createContract` action (omitted
+`totalPayments` means PERPETUAL, -1); seeding does not check enterprise solvency. Scenario
+parameters — stocks, modules, bot policies, prices, contract terms, sink rates — are free tuning;
+the structure above is fixed. `stage2-live`'s stateHash is not pinned by this spec; only the
+liveness thresholds are asserted (the golden hash table arrives in spec 1d).
+
+**Why.** Stages 0 and 1 shipped only small demo worlds; the project needs one living world that
+proves the stage 2 core keeps trading, honours scheduled contracts and collects the sinks over 1000
+ticks. Seeding contracts through the existing `createContract` path adds no new contract mechanics,
+and an absent `contracts` field keeps every existing scenario and baseline hash bit-identical.
+The external consumer is a player-kind account with a large opening balance funded by emission at
+world creation: the protected ledger rule allows mint-kind accounts to debit only via `emission`,
+so a literal mint-kind buyer is impossible and external demand is modelled as a pre-funded player
+account.
+
+**Supersedes.** The sentence in §17a that contracts and orders are not set in the scenario is
+superseded for contracts by this decision; orders remain action-only.

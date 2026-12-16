@@ -207,6 +207,38 @@ Source: `src/core/ownership.ts`.
   deferred (they would touch the protected mirror `data/rules/posting-reasons.json`). No new system
   in the default registry, no new action, no market or contracts change.
 
+## Share market
+
+Source: `src/core/shares.ts`.
+
+- Opt-in: a stage2 scenario MAY declare a top-level `shareMarket` section (see "Scenario contracts").
+  When present, `createStage2World` appends exactly one system (`id: 'shares'`) AFTER the six
+  default systems (after `sinks`); when absent, `world.systems` stays the default registry and
+  nothing changes.
+- Bot investors — the enterprise ids listed in `investors` — trade the shares of the listed
+  `companies` at one integer price per company per tick. There is no order book, no price
+  discovery, no spread, no fee and no partial fill.
+- Valuation: `shareValuationCents(profit, config)` is
+  `clamp(trunc(baseValuationCents + profitMultipleBp * profit / 10000), floor, cap)` — integer
+  arithmetic, `Math.trunc` (toward zero), inclusive bounds, the same conventions as the market price
+  update.
+- Reflexivity rule: the valuation input `operatingProfit(ledger, accountId, fromTick, toTick)` sums
+  income minus expense over **every** posting reason EXCEPT `trade_buy`, for the half-open window
+  `[max(0, tick - windowTicks), tick)`. In core stage 2 `trade_buy` is posted exclusively by
+  `executeShareDeal`, so share trading can never move its own price input.
+- Trade rule, on ticks where `tick % intervalTicks === 0` (investors in `compareId` order, inside an
+  investor the companies in `compareId` order): `profit > 0` → the investor buys `lotBp` from
+  `largestOtherHolder` (the largest holder of that company other than the investor; ties by smaller
+  holder id); `profit < 0` → the investor sells `lotBp` to that same counterparty (skipped when the
+  investor holds less than a lot); `profit === 0` → nothing. A non-positive valuation or a missing
+  counterparty skips the company.
+- Every deal goes through `executeShareDeal` with `priceCents = valuation`; a `false` return is a
+  silent no-op (never throws, never retries, never partial-fills).
+- No new posting reason (deals post `trade_buy`), no new canonical-state key (the share market is
+  stateless: the valuation is recomputed from the ledger aggregates every tick and the world changes
+  only through the book and the register), no new action, no randomness, no change to market,
+  contracts, policy, sinks or report semantics.
+
 ## Energy
 
 Sources: `src/core/energy.ts`, `src/core/enterprise.ts`.
@@ -292,6 +324,15 @@ A stage2 scenario MAY also define a top-level `ownership` array of `{holder, com
 and each row is applied with `issueShares`, so non-integer or non-positive `bp`, self-holding and
 over-issue past `FULL_CAPITAL_BP` throw. Omitted `ownership` means an empty register.
 
+A stage2 scenario MAY also define a top-level `shareMarket` object
+`{investors, windowTicks, intervalTicks, lotBp, companies}` (`ShareMarketConfig`). At world creation
+`investors` must be a non-empty list of unique declared enterprise ids, `companies` a non-empty list
+of companies with unique declared enterprise ids, `windowTicks` and `intervalTicks` integers `> 0`,
+`lotBp` an integer in `(0, FULL_CAPITAL_BP]`, and per company `baseValuationCents >= 0`,
+`profitMultipleBp >= 0`, `floor >= 1`, `cap >= floor` with `baseValuationCents` inside
+`[floor, cap]`; any violation throws `stage2: сценарий "…" shareMarket…`. Omitted `shareMarket`
+means no `shares` system in the world registry.
+
 ## Metrics
 
 **§Metrics.** `src/core/metrics.ts` holds pure observation helpers over world state:
@@ -337,6 +378,11 @@ enters `stage2CanonicalState` as one extra key and only when it is non-empty, so
 `ownership` rows serialize exactly as before. The new scenario `stage2-corp` and its liveness test
 `tests/corp-liveness.test.ts` pin their own hash (`9276d099`, seed 42, 1000 ticks) separately.
 
+Spec `share-market` (share market, slice 1) also leaves all six hashes **unchanged**: the `shares`
+system is opt-in and transient (`world.systems` never enters `stage2CanonicalState`) and no
+canonical key was added. The new scenario `stage2-shares` pins its own hash in its own test
+(`tests/shares-liveness.test.ts`, seed 42, 1000 ticks) separately.
+
 ## Invariants
 
 - The sum of all balances, including `mint`, is `0` (`totalMoney(ledger) === 0`); `checkInvariant`
@@ -351,5 +397,9 @@ enters `stage2CanonicalState` as one extra key and only when it is non-empty, so
   a company holds at most `FULL_CAPITAL_BP = 10000` bp in total, and no enterprise holds shares in
   itself; zero entries are deleted, never stored. `executeShareDeal` changes book and register
   together or not at all.
+- Share market invariants: the valuation is a pure function of the company's non-share-deal flows
+  (`trade_buy` is excluded from `operatingProfit`, so trading cannot move its own price input);
+  every share transfer goes through `executeShareDeal` (money and shares together or not at all);
+  and share deals conserve bp — `totalHeldBp` is unchanged by trading on every tick.
 - `src/core` is pure: no DOM, `Date.now`, `new Date`, `Math.random`, timers, `process`, `fetch`,
   `node:fs`, and no import of `src/prototype` (`tests/purity.test.ts`).

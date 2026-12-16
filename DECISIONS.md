@@ -540,3 +540,46 @@ force a per-enterprise migration; unconditional `ownership: []` key in the canon
 all six golden hashes for no gameplay gain; two separate calls (`post` then `transferShares`) left to
 the caller — invites half-applied deals; a control threshold in the mechanics — a reporting-only
 metric is enough until control rules exist.
+
+## 27. Share market, slice 1: valuation price, no order book
+
+Task share-market, spec share-market.
+
+**Decision.** The first slice of FIN-03 is a new core module `src/core/shares.ts`: bot investors (the
+enterprise ids listed in the scenario section `shareMarket`) trade shares DIRECTLY at a valuation
+computed from the company's ledger flows, with no engine behind it — no order book, no matching, no
+price discovery. One integer price per company per tick:
+`clamp(trunc(baseValuationCents + profitMultipleBp * profit / 10000), floor, cap)`, where `profit` is
+`operatingProfit(ledger, accountId, fromTick, toTick)` — income minus expense over the half-open
+window `[max(0, tick - windowTicks), tick)` summed over every posting reason EXCEPT `trade_buy`.
+That exclusion is the reflexivity rule: in core stage 2 `trade_buy` is posted exclusively by
+`executeShareDeal`, so trading shares can never move its own price input. On ticks where
+`tick % intervalTicks === 0` (investors then companies, both in `compareId` order) `profit > 0` buys
+`lotBp` from the largest other holder of the company, `profit < 0` sells `lotBp` to that same
+counterparty, `profit === 0` does nothing; a non-positive valuation or a missing counterparty skips
+the company. Every deal goes through `executeShareDeal` with `priceCents = valuation` and a `false`
+return is a silent no-op. The system is opt-in: `createStage2World` appends it AFTER the six default
+systems only when the scenario declares `shareMarket`, so the default registry, all six golden hashes
+and both verify baselines stay byte-identical. No new posting reason (deals post `trade_buy`), no new
+canonical key (the share market is stateless and recomputes the valuation from the aggregates each
+tick), no new action, no randomness.
+
+**Why.** The register (`ownership.ts`) and the ledger already say everything a buyer needs: who holds
+which bp and what the company earned. A single price derived from those flows is the smallest step
+that makes shares actually trade between enterprises while keeping the book the only place money
+moves, and it keeps the L5 metric, the sinks tax base (`market_pay` only) and the report buckets
+untouched. Making the section opt-in and the system transient means the mechanic is proven on its own
+scenario (`stage2-shares`) before it can rotate a single hash.
+
+**Deferred.** Dedicated `share_buy`/`share_sell` posting reasons — they touch the protected mirror
+`data/rules/posting-reasons.json` (owner decision); spread and fees; dividends, votes and control
+effects; player actions on the share market; storing the valuation in the world or in the canonical
+state (it is a pure function of the aggregates, so it would only churn hashes).
+
+**Rejected alternatives.** Shares as pseudo-goods in the goods market — they would leak into the
+`market_pay` tax base, into the report buckets and into the L5 liveness metric, and they would need
+share-specific branches inside `market.ts` and `policy.ts`; a parallel order book with its own
+matching — rejected FOR NOW, deferred until price discovery actually matters, because the register
+and `shareValuationCents` are reusable verbatim when that moment comes, and an order book in slice 1
+would add a second matching engine, a second price state and its own determinism surface for no
+gameplay gain.

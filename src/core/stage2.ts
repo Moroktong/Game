@@ -56,11 +56,13 @@ import {
 import { runSystems, validateFlags, type MechanicsSystem } from './systems';
 import {
   createOwnership,
+  FULL_CAPITAL_BP,
   hasHoldings,
   issueShares,
   ownershipCanonical,
   type Ownership,
 } from './ownership';
+import { createShareMarketSystem, type ShareMarketConfig } from './shares';
 
 /** Начальный счёт сценария: открывается эмиссией из mint. */
 export interface Stage2AccountConfig {
@@ -119,6 +121,11 @@ export interface Stage2Scenario extends CoreScenario {
   readonly flags?: Record<string, boolean>;
   /** Доли предприятий-держателей; не задано — реестр пуст. */
   readonly ownership?: readonly OwnershipRow[];
+  /**
+   * Рынок долей (spec/share-market): инвесторы, окно прибыли, интервал, лот и
+   * компании. Не задано — системы «shares» в реестре мира нет и шаг не меняется.
+   */
+  readonly shareMarket?: ShareMarketConfig;
 }
 
 /**
@@ -350,6 +357,16 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
     }
   }
 
+  // Рынок долей необязателен: без секции shareMarket реестр систем остаётся
+  // постоянным (шесть систем по умолчанию), с секцией в конец реестра
+  // добавляется ровно одна система «shares».
+  if (scenario.shareMarket !== undefined) {
+    validateShareMarket(scenario.id, scenario.shareMarket, seenEnterprises);
+  }
+  const shareSystem = scenario.shareMarket
+    ? createShareMarketSystem(scenario.shareMarket)
+    : undefined;
+
   return {
     ...world,
     market,
@@ -361,8 +378,100 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
     sinks,
     powerConsumedThisTick: {},
     flags,
-    systems: DEFAULT_SYSTEMS,
+    systems: shareSystem ? [...DEFAULT_SYSTEMS, shareSystem] : DEFAULT_SYSTEMS,
   };
+}
+
+/**
+ * Проверяет секцию shareMarket сценария. Бросает Error с сообщением
+ * `stage2: сценарий "…" shareMarket…` при нарушении любого условия:
+ * - investors: непустой список уникальных id предприятий;
+ * - companies: непустой список компаний с уникальными id предприятий;
+ * - windowTicks и intervalTicks: целые > 0;
+ * - lotBp: целое > 0 и ≤ полного капитала (FULL_CAPITAL_BP);
+ * - по компании: baseValuationCents ≥ 0, profitMultipleBp ≥ 0, floor ≥ 1,
+ *   cap ≥ floor и baseValuationCents в границах [floor, cap].
+ * Границы товара проверяются так же, как в createMarket (market.ts).
+ */
+function validateShareMarket(
+  scenarioId: string,
+  config: ShareMarketConfig,
+  seenEnterprises: ReadonlySet<string>,
+): void {
+  const prefix = `stage2: сценарий "${scenarioId}" shareMarket`;
+
+  if (!Array.isArray(config.investors) || config.investors.length === 0) {
+    throw new Error(`${prefix}: investors должен быть непустым списком предприятий`);
+  }
+  const seenInvestors = new Set<string>();
+  for (const investor of config.investors) {
+    if (!seenEnterprises.has(investor)) {
+      throw new Error(`${prefix}: инвестор "${investor}" не объявлен среди предприятий`);
+    }
+    if (seenInvestors.has(investor)) {
+      throw new Error(`${prefix}: инвестор "${investor}" указан дважды`);
+    }
+    seenInvestors.add(investor);
+  }
+
+  if (!isPositiveInt(config.windowTicks)) {
+    throw new Error(`${prefix}: windowTicks должно быть целым положительным`);
+  }
+  if (!isPositiveInt(config.intervalTicks)) {
+    throw new Error(`${prefix}: intervalTicks должно быть целым положительным`);
+  }
+  if (!isPositiveInt(config.lotBp)) {
+    throw new Error(`${prefix}: lotBp должно быть целым положительным`);
+  }
+  if (config.lotBp > FULL_CAPITAL_BP) {
+    throw new Error(
+      `${prefix}: lotBp (${config.lotBp}) больше полного капитала ${FULL_CAPITAL_BP} bp`,
+    );
+  }
+
+  if (!Array.isArray(config.companies) || config.companies.length === 0) {
+    throw new Error(`${prefix}: companies должен быть непустым списком компаний`);
+  }
+  const seenCompanies = new Set<string>();
+  for (const company of config.companies) {
+    const label = `компания "${company.company}"`;
+    if (!seenEnterprises.has(company.company)) {
+      throw new Error(`${prefix}: ${label} не объявлена среди предприятий`);
+    }
+    if (seenCompanies.has(company.company)) {
+      throw new Error(`${prefix}: ${label} указана дважды`);
+    }
+    seenCompanies.add(company.company);
+
+    if (!Number.isInteger(company.baseValuationCents) || company.baseValuationCents < 0) {
+      throw new Error(
+        `${prefix}: у компании "${company.company}" baseValuationCents должно быть целым неотрицательным`,
+      );
+    }
+    if (!Number.isInteger(company.profitMultipleBp) || company.profitMultipleBp < 0) {
+      throw new Error(
+        `${prefix}: у компании "${company.company}" profitMultipleBp должно быть целым неотрицательным`,
+      );
+    }
+    if (!Number.isInteger(company.floor) || company.floor < 1) {
+      throw new Error(
+        `${prefix}: у компании "${company.company}" floor должно быть целым ≥ 1`,
+      );
+    }
+    if (!Number.isInteger(company.cap)) {
+      throw new Error(`${prefix}: у компании "${company.company}" cap должно быть целым`);
+    }
+    if (company.cap < company.floor) {
+      throw new Error(
+        `${prefix}: у компании "${company.company}" floor (${company.floor}) > cap (${company.cap})`,
+      );
+    }
+    if (company.baseValuationCents < company.floor || company.baseValuationCents > company.cap) {
+      throw new Error(
+        `${prefix}: у компании "${company.company}" baseValuationCents (${company.baseValuationCents}) вне границ [${company.floor}, ${company.cap}]`,
+      );
+    }
+  }
 }
 
 /**

@@ -15,11 +15,11 @@ Introduce the mechanics kernel — the infrastructure that lets new mechanics pl
 4. **scenario feature flags** (closed set, validated, default-off);
 5. **island namespace for account ids** (additive; existing scenarios byte-identical).
 
-The kernel adds NO game mechanics, NO new posting reasons, NO canonical-state changes, NO threads. Oracle: all six golden hashes are EXACTLY unchanged (§7) and the existing suite (260 tests / 21 files) stays green with only the allowed wiring diff in `tests/helpers/sim.ts`. Liveness-rule compliance: the kernel changes no metric by itself; its gate is the unchanged liveness suite (L1–L9, S1–S4) plus the six golden hashes.
+The kernel adds NO game mechanics, NO new posting reasons, NO canonical-state changes, NO threads. Oracle: all six golden hashes are EXACTLY unchanged (§7) and the existing suite (260 tests / 21 files) stays green with wiring-only diffs in `tests/helpers/sim.ts`, `tests/liveness.test.ts`, `tests/stage2-live.test.ts`, `tests/report-aggregates.test.ts`, and `tests/policy.test.ts` (ruling mechanics-kernel-R1; no assertion, threshold, or hash-value edits). Liveness-rule compliance: the kernel changes no metric by itself; its gate is the liveness suite (L1–L9, S1–S4, thresholds and assertions unchanged) plus the six golden hashes.
 
 ## 2. Context (facts at base SHA)
 
-- Tick order today (`stepStage2`, stage2.ts:275, documented :5-12): `step` → `stepEnterprise` per enterprise asc id (+`powerConsumedThisTick`) → `stepContracts` → `stepMarket` → `stepSinks`. Bots run OUTSIDE `stepStage2`: cli.ts:130 and tests/helpers/sim.ts:58-62 call `stepBots` (policy.ts:195) before `stepStage2` every tick.
+- Tick order today (`stepStage2`, stage2.ts:275, documented :5-12): `step` → `stepEnterprise` per enterprise asc id (+`powerConsumedThisTick`) → `stepContracts` → `stepMarket` → `stepSinks`. Bots run OUTSIDE `stepStage2` today: `stepBots` (policy.ts:195) is called before `stepStage2` every tick by `src/sim/cli.ts:130`, `src/sim/bench.ts:139`, `tests/helpers/sim.ts:58-62`, `tests/liveness.test.ts:91`, `tests/stage2-live.test.ts:403`, `tests/report-aggregates.test.ts:229`, and the stage2 stepping loops in `tests/policy.test.ts:268,289,303` (its direct unit tests at :243/:253 test the definition).
 - `applyAction` (action.ts:193) is the single action entry; kinds `placeOrder` (:123) and `createContract` (:161); never throws. Bots already follow decide→apply: `decideBotActions` (policy.ts:117) → `stepBots` → `applyAction`, per enterprise, decide/apply interleaved per enterprise.
 - Balance writes ONLY in ledger.ts:98 (enforced tests/purity.test.ts:60-69).
 - src/core consumes NO rng today (rng use in src/ only in src/prototype/market.ts:232,236,257). `rng.state` is part of canonical state (world.ts:68, stage2.ts:367).
@@ -108,8 +108,10 @@ Separator `:`; island ids are restricted to `[a-z0-9-]` so prefixing is injectiv
 
 - `src/sim/cli.ts`: the stage2 branch calls `stepStage2` only (bots are now registry system #1). Prototype and base branches unchanged.
 - `tests/helpers/sim.ts`: `runStage2Scenario` per-tick body calls `stepStage2` only.
-- `src/sim/bench.ts`: same change ONLY IF it calls `stepBots` (grep first; if absent, leave untouched and say so in NOTES).
-- Grep `stepBots` repo-wide after the change: it may appear ONLY in policy.ts (definition) and stage2.ts (registry). Report the grep result in the gate report.
+- `src/sim/bench.ts`: same change (it calls `stepBots` at :139).
+- `tests/liveness.test.ts`, `tests/stage2-live.test.ts`, `tests/report-aggregates.test.ts`: remove the `stepBots` import and call so each stage2 stepping loop calls `stepStage2` only; wiring-only — no assertion, threshold, or `EXPECTED_FINAL_HASH` value edits.
+- `tests/policy.test.ts`: keep the two direct unit tests of the `stepBots` definition (:243, :253); change the three stage2 stepping loops (`runBots`, sum-balances loop, 10000-tick liveness) to call `stepStage2` only.
+- Grep `stepBots` repo-wide after the change: in `src/` it may appear ONLY in `src/core/policy.ts` (definition) and `src/core/stage2.ts` (registry); in `tests/` only `tests/policy.test.ts` (unit tests of the definition) remains; no wiring callers remain. Report the full repo-wide grep result in the gate report.
 
 ### 3.5 Explicit non-goals
 
@@ -127,6 +129,10 @@ Modify:
 - src/sim/cli.ts
 - src/sim/bench.ts (§3.4 condition)
 - tests/helpers/sim.ts
+- tests/liveness.test.ts
+- tests/stage2-live.test.ts
+- tests/report-aggregates.test.ts
+- tests/policy.test.ts
 - MECHANICS.md
 - DECISIONS.md
 - STATE.md (via `npm run gen:state` only)
@@ -141,8 +147,9 @@ Flow:
 - .github/workflows/*
 - data/rules/*
 - data/scenarios/* (byte-identical)
-- tests/golden.test.ts, tests/liveness.test.ts, tests/determinism.test.ts, tests/invariants.test.ts, tests/purity.test.ts, tests/layers.test.ts
+- tests/golden.test.ts, tests/determinism.test.ts, tests/invariants.test.ts, tests/purity.test.ts, tests/layers.test.ts
 - CONCEPT.md (always)
+- `tests/liveness.test.ts` is protected BY VALUE (ruling mechanics-kernel-R1): `EXPECTED_FINAL_HASH` = `8c8787ad`, every threshold (L1–L9, S1–S4) and every assertion unchanged; only the stepping wiring (removing the direct `stepBots` call/import) may differ.
 
 ## 6. MECHANICS invariants
 
@@ -155,11 +162,11 @@ Flow:
 ## 7. Acceptance (gate report = commands + outputs)
 
 1. `npm run typecheck` → exit 0.
-2. `npm test` → exit 0; 0 skipped/focused; all existing files green (only tests/helpers/sim.ts wiring may differ); tests/kernel.test.ts added; report final file/test counts; hard budget ≤ 300 s.
+2. `npm test` → exit 0; 0 skipped/focused; all existing files green (wiring-only diffs in `tests/helpers/sim.ts`, `tests/liveness.test.ts`, `tests/stage2-live.test.ts`, `tests/report-aggregates.test.ts`, `tests/policy.test.ts` per ruling mechanics-kernel-R1; no assertion, threshold, or hash-value edits); tests/kernel.test.ts added; report final file/test counts (expected 22 files incl. tests/kernel.test.ts); hard budget ≤ 300 s.
 3. `npm run build` → exit 0.
 4. `npm run verify` → `verify: OK, all 5 steps passed`.
 5. `npx vitest run tests/golden.test.ts` → 6/6 with EXACT hashes: e330a76c, 7f18f2ed, 9ac6efb1, 5c308457, ba69e527, 8c8787ad.
-6. `npx vitest run tests/liveness.test.ts` → green; EXPECTED_FINAL_HASH 8c8787ad untouched.
+6. `npx vitest run tests/liveness.test.ts` → green; `EXPECTED_FINAL_HASH` value 8c8787ad and all thresholds/assertions unchanged (wiring-only diff allowed per ruling mechanics-kernel-R1).
 7. `git diff --name-only <base>..HEAD` → no protected paths (§5).
 8. STATE.md regenerated via `npm run gen:state` on main after merge (established flow).
 

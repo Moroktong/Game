@@ -15,10 +15,13 @@
  *      следующего тика);
  *   6. sinks       — экономические стоки (налог, upkeep, energy_pay) в конце тика.
  *
- * Рынков столько же, сколько островов (src/core/geography.ts): у сценария без
- * секции islands рынок один — на острове по умолчанию (DEFAULT_ISLAND), и шаг
- * идёт байт в байт как раньше. Предприятие торгует только на рынке своего
- * острова; расстояния маршрутов — неизменяемые данные и в шаге не участвуют.
+ * Рынков столько же, сколько живых островов (src/core/geography.ts): у
+ * сценария без секции islands рынок один — на острове по умолчанию
+ * (DEFAULT_ISLAND), и шаг идёт байт в байт как раньше. Остров с kind 'dead' —
+ * мёртвая зона: рынка у него нет и счетов на нём не бывает (spec
+ * geo-deadzones, D2/D3); он служит только узлом маршрутов. Предприятие торгует
+ * только на рынке своего острова; расстояния маршрутов — неизменяемые данные и
+ * в шаге не участвуют.
  *
  * Случайности и часов здесь нет: шаг зависит только от состояния мира и
  * действий, поэтому одинаковый seed и одинаковый список действий дают
@@ -228,6 +231,13 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
   const declaredIslands = new Set<string>(
     (geography?.islands ?? []).map((island) => island.id),
   );
+  // Мёртвые зоны (spec geo-deadzones, D1): остров с kind 'dead' — пустое место
+  // без рынка и без счетов; читается только здесь, при создании мира.
+  const deadIslands = new Set<string>(
+    (geography?.islands ?? [])
+      .filter((island) => island.kind === 'dead')
+      .map((island) => island.id),
+  );
 
   openAccount(world.ledger, { id: MINT_ACCOUNT_ID, name: 'Эмиссия', kind: 'mint' });
 
@@ -257,6 +267,12 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
         `stage2: сценарий "${scenario.id}" счёт "${account.id}" не указывает остров из секции islands ("${island}")`,
       );
     }
+    // На мёртвом острове счёт стоять не может: у него нет рынка (D3).
+    if (geography !== null && deadIslands.has(island)) {
+      throw new Error(
+        `stage2: сценарий "${scenario.id}" счёт "${account.id}" не может находиться на мёртвом острове "${island}"`,
+      );
+    }
     islandByRawAccount.set(account.id, island);
     const effectiveId = islandAccountId(island, account.id);
     accountIdByRaw.set(account.id, effectiveId);
@@ -273,16 +289,17 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
     );
   }
 
-  // Один рынок на остров: у сценария без островов — единственный рынок на
-  // DEFAULT_ISLAND; у островного — по рынку на каждый объявленный остров
-  // (острова geography отсортированы по id). Товары и границы цен пока одни
-  // и те же для всех островов.
+  // Один рынок на живой остров: у сценария без островов — единственный рынок на
+  // DEFAULT_ISLAND; у островного — по рынку на каждый объявленный остров, кроме
+  // мёртвых зон (kind 'dead': рынка нет, D2; острова geography отсортированы по
+  // id). Товары и границы цен пока одни и те же для всех островов.
   const marketConfig = { goods: scenario.goods };
   const markets = new Map<string, Market>();
   if (geography === null) {
     markets.set(DEFAULT_ISLAND, createMarket(marketConfig));
   } else {
     for (const island of geography.islands) {
+      if (deadIslands.has(island.id)) continue;
       markets.set(island.id, createMarket(marketConfig));
     }
   }

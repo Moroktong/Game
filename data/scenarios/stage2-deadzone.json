@@ -1,0 +1,161 @@
+{
+  "id": "stage2-deadzone",
+  "name": "Этап 2: мёртвая зона — Гавань, Пустошь и Аванпост",
+  "startEpochDay": 83966,
+  "hoursPerDay": 24,
+  "islands": [
+    { "id": "haven", "name": "Гавань", "kind": "core" },
+    { "id": "rift", "name": "Пустошь", "kind": "dead" },
+    { "id": "outpost", "name": "Аванпост", "kind": "frontier" }
+  ],
+  "routes": [
+    { "from": "haven", "to": "rift", "ticks": 10 },
+    { "from": "rift", "to": "outpost", "ticks": 10 },
+    { "from": "haven", "to": "outpost", "ticks": 100 }
+  ],
+  "goods": [
+    { "id": "ore", "basePrice": 1000, "adjustRateBp": 200, "floor": 500, "cap": 2000 },
+    { "id": "metal", "basePrice": 2000, "adjustRateBp": 200, "floor": 1000, "cap": 4000 },
+    { "id": "parts", "basePrice": 5000, "adjustRateBp": 200, "floor": 2500, "cap": 10000 }
+  ],
+  "accounts": [
+    { "id": "acc-mine-h1", "name": "Счёт шахты Гавани-1", "kind": "player", "balance": 10000000, "island": "haven" },
+    { "id": "acc-mine-h2", "name": "Счёт шахты Гавани-2", "kind": "player", "balance": 10000000, "island": "haven" },
+    { "id": "acc-smelter-h1", "name": "Счёт плавильни Гавани-1", "kind": "player", "balance": 10000000, "island": "haven" },
+    { "id": "acc-factory-h1", "name": "Счёт завода Гавани-1", "kind": "player", "balance": 10000000, "island": "haven" },
+    { "id": "acc-mine-o1", "name": "Счёт шахты Аванпоста-1", "kind": "player", "balance": 10000000, "island": "outpost" },
+    { "id": "acc-smelter-o1", "name": "Счёт плавильни Аванпоста-1", "kind": "player", "balance": 10000000, "island": "outpost" },
+    { "id": "acc-smelter-o2", "name": "Счёт плавильни Аванпоста-2", "kind": "player", "balance": 10000000, "island": "outpost" },
+    { "id": "acc-factory-o1", "name": "Счёт завода Аванпоста-1", "kind": "player", "balance": 10000000, "island": "outpost" }
+  ],
+  "enterprises": [
+    {
+      "id": "mine-h1",
+      "accountId": "acc-mine-h1",
+      "stock": { "parts": 10 },
+      "sources": [ { "kind": "solar", "id": "sol-mine-h1", "power": 2 } ],
+      "modules": [
+        { "kind": "production", "id": "mine-h1-prod", "inputs": { "parts": 2 }, "outputs": { "ore": 10 }, "powerPerTick": 2 },
+        { "kind": "storage", "id": "mine-h1-store", "limits": { "ore": 60, "parts": 20 } }
+      ],
+      "policy": {
+        "goods": [
+          { "good": "parts", "buyUpTo": 20 },
+          { "good": "ore", "sellAbove": 20, "reserve": 10 }
+        ]
+      }
+    },
+    {
+      "id": "mine-h2",
+      "accountId": "acc-mine-h2",
+      "stock": { "parts": 10 },
+      "sources": [ { "kind": "solar", "id": "sol-mine-h2", "power": 2 } ],
+      "modules": [
+        { "kind": "production", "id": "mine-h2-prod", "inputs": { "parts": 2 }, "outputs": { "ore": 10 }, "powerPerTick": 2 },
+        { "kind": "storage", "id": "mine-h2-store", "limits": { "ore": 60, "parts": 20 } }
+      ],
+      "policy": {
+        "goods": [
+          { "good": "parts", "buyUpTo": 20 },
+          { "good": "ore", "sellAbove": 20, "reserve": 10 }
+        ]
+      }
+    },
+    {
+      "id": "smelter-h1",
+      "accountId": "acc-smelter-h1",
+      "stock": { "ore": 30 },
+      "sources": [ { "kind": "solar", "id": "sol-smelter-h1", "power": 3 } ],
+      "modules": [
+        { "kind": "production", "id": "smelter-h1-prod", "inputs": { "ore": 10 }, "outputs": { "metal": 5 }, "powerPerTick": 3 },
+        { "kind": "storage", "id": "smelter-h1-store", "limits": { "ore": 60, "metal": 40 } }
+      ],
+      "policy": {
+        "goods": [
+          { "good": "ore", "buyUpTo": 40 },
+          { "good": "metal", "sellAbove": 10, "reserve": 5 }
+        ]
+      }
+    },
+    {
+      "id": "factory-h1",
+      "accountId": "acc-factory-h1",
+      "stock": { "metal": 15 },
+      "sources": [ { "kind": "solar", "id": "sol-factory-h1", "power": 3 } ],
+      "modules": [
+        { "kind": "production", "id": "factory-h1-prod", "inputs": { "metal": 5 }, "outputs": { "parts": 2 }, "powerPerTick": 3 },
+        { "kind": "storage", "id": "factory-h1-store", "limits": { "metal": 60, "parts": 40 } }
+      ],
+      "policy": {
+        "goods": [
+          { "good": "metal", "buyUpTo": 30 },
+          { "good": "parts", "sellAbove": 4, "reserve": 2 }
+        ]
+      }
+    },
+    {
+      "id": "mine-o1",
+      "accountId": "acc-mine-o1",
+      "stock": { "parts": 10 },
+      "sources": [ { "kind": "solar", "id": "sol-mine-o1", "power": 2 } ],
+      "modules": [
+        { "kind": "production", "id": "mine-o1-prod", "inputs": { "parts": 2 }, "outputs": { "ore": 10 }, "powerPerTick": 2 },
+        { "kind": "storage", "id": "mine-o1-store", "limits": { "ore": 60, "parts": 20 } }
+      ],
+      "policy": {
+        "goods": [
+          { "good": "parts", "buyUpTo": 20 },
+          { "good": "ore", "sellAbove": 20, "reserve": 10 }
+        ]
+      }
+    },
+    {
+      "id": "smelter-o1",
+      "accountId": "acc-smelter-o1",
+      "stock": { "ore": 30 },
+      "sources": [ { "kind": "solar", "id": "sol-smelter-o1", "power": 3 } ],
+      "modules": [
+        { "kind": "production", "id": "smelter-o1-prod", "inputs": { "ore": 10 }, "outputs": { "metal": 5 }, "powerPerTick": 3 },
+        { "kind": "storage", "id": "smelter-o1-store", "limits": { "ore": 60, "metal": 40 } }
+      ],
+      "policy": {
+        "goods": [
+          { "good": "ore", "buyUpTo": 40 },
+          { "good": "metal", "sellAbove": 10, "reserve": 5 }
+        ]
+      }
+    },
+    {
+      "id": "smelter-o2",
+      "accountId": "acc-smelter-o2",
+      "stock": { "ore": 30 },
+      "sources": [ { "kind": "solar", "id": "sol-smelter-o2", "power": 3 } ],
+      "modules": [
+        { "kind": "production", "id": "smelter-o2-prod", "inputs": { "ore": 10 }, "outputs": { "metal": 5 }, "powerPerTick": 3 },
+        { "kind": "storage", "id": "smelter-o2-store", "limits": { "ore": 60, "metal": 40 } }
+      ],
+      "policy": {
+        "goods": [
+          { "good": "ore", "buyUpTo": 40 },
+          { "good": "metal", "sellAbove": 10, "reserve": 5 }
+        ]
+      }
+    },
+    {
+      "id": "factory-o1",
+      "accountId": "acc-factory-o1",
+      "stock": { "metal": 15 },
+      "sources": [ { "kind": "solar", "id": "sol-factory-o1", "power": 3 } ],
+      "modules": [
+        { "kind": "production", "id": "factory-o1-prod", "inputs": { "metal": 5 }, "outputs": { "parts": 2 }, "powerPerTick": 3 },
+        { "kind": "storage", "id": "factory-o1-store", "limits": { "metal": 60, "parts": 40 } }
+      ],
+      "policy": {
+        "goods": [
+          { "good": "metal", "buyUpTo": 30 },
+          { "good": "parts", "sellAbove": 4, "reserve": 2 }
+        ]
+      }
+    }
+  ]
+}

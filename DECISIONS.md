@@ -640,3 +640,69 @@ The new scenario `data/scenarios/stage2-islands.json` pins its own hash `69d95c8
 1000 ticks) in `tests/islands-liveness.test.ts`; its calibration at that run: 1995 `market_pay`
 trades on `haven`, 1496 on `outpost`, and a final-tick `ore` price divergence of 1500 (500 vs
 2000) between the two islands.
+
+## 29. Dead zones: empty nodes and crossing cost
+
+Task geo-deadzones, spec geo-deadzones.md (GEO-07; GEO-08 near-term). Owner resolutions Q28 (a dead
+zone is simply empty space — no market, population, anchor, resources, infrastructure) and Q29
+(variant "в": a dead zone is BOTH a node property and an edge property, and it does NOT block).
+
+**Decision.** A dead zone is represented by `IslandConfig.kind: 'dead'` (the kind union becomes
+`'core' | 'frontier' | 'dead'`; a missing kind still means an alive island). At world creation
+`createStage2World` reads `kind` once: an island with `kind === 'dead'` gets NO market
+(`world.markets` holds exactly the declared alive islands, plus `DEFAULT_ISLAND` when geography is
+null as before) and an account whose `island` is dead is rejected with exactly
+`stage2: сценарий "${scenario.id}" счёт "${account.id}" не может находиться на мёртвом острове "${island}"`.
+Enterprises inherit their account's island, so no separate enterprise check exists. Dead nodes are
+full graph citizens: routes may end at them, `islandDistance` (unchanged) computes to, from and
+through them, and they never block — the crossing cost/delay IS the route's `ticks` on the edges
+incident to a dead node, with no separate dead-edge flag or surcharge. Nothing outside
+`geography.ts` and those two checks in `stage2.ts` changed: no new posting reason, no RNG change,
+no new core module, no canonical-state change.
+
+**Why.** `kind: 'dead'` is the smallest representation that keeps dead space in the existing node
+concept: endpoint validation, Dijkstra and sorting already treat every declared island alike, so a
+dead waypoint needs no new section and no new graph code. Skipping market creation is what makes
+the zone empty (Q28); rejecting accounts on it is what keeps it empty of enterprises through the
+existing island-of-account rule. Because a dead island then contributes nothing canonical — no
+market so no price triples, no accounts, no enterprises, geography transient — economic inertness
+is checkable as a hash equality rather than a promise, and no existing hash rotates.
+
+**Inertness invariant (D6).** The new scenario `data/scenarios/stage2-deadzone.json` is an exact
+economic copy of `stage2-islands.json` (same goods, accounts, enterprises, policies, balances and
+array order byte for byte) with only `id`, `name`, `islands` (haven core, rift dead, outpost
+frontier) and `routes` (haven–rift 10, rift–outpost 10, haven–outpost 100) changed. Its canonical
+hash MUST equal the islands one for the same seed: seed 42 → `69d95c8f`, seed 43 → `859d40c1`. A
+mismatch would mean dead space leaked into canonical state — the slice would stop rather than
+freeze a new hash. The new `tests/deadzone-liveness.test.ts` pins both hashes, asserts markets are
+exactly `['haven', 'outpost']` (no market for `rift`), trades ≥ 20 on both alive islands, an `ore`
+price divergence ≥ 1, and the distances 20 / 10 / 10 (the shortest haven–outpost path goes through
+`rift`, not the 100-tick direct edge).
+
+**Interpretation recorded.** An all-dead `islands` section needs no special validation: any
+account placement fails via the dead-island error, and a scenario with no placeable accounts
+cannot satisfy the treasury requirement, so rejection is emergent (D8). GEO-08's full economic
+claim — avoided routes sustaining price divergence — only becomes mechanically meaningful with
+cargo movement (GEO-18); this slice delivers the cost graph and the structural bars only, and
+MECHANICS.md says so honestly (D9).
+
+**Deferred.** GEO-09 law vacuum (needs SPC-03/POL-03), GEO-10 dead↔alive dynamics (needs POL-04),
+risk/hazard on crossings (needs combat), blockades, per-island goods and price bounds, cargo
+movement and pay-on-delivery (GEO-18/Q36), price lag / price knowledge (GEO-20), freight costs,
+cross-island orders, per-island treasuries and sink rates. This supersedes ADR 28's deferred item
+for dead zones; blockades remain deferred.
+
+**Rejected alternatives.** A separate `deadZones` scenario section — duplicates the node concept
+and endpoint validation; implicit deadness of marketless islands — ambiguous, every declared
+island gets a market by design; blocking by dead nodes or a separate dead-edge surcharge — owner
+Q29 chose cost/delay on incident edges, not a block; changing `islandDistance` — dead nodes are
+ordinary nodes, the Dijkstra code needs no change at all; a separate enterprise dead-island check —
+unreachable, since an enterprise's island is its account's island.
+
+**Verification.** All six golden hashes (`e330a76c`, `7f18f2ed`, `9ac6efb1`, `5c308457`,
+`ba69e527`, `8c8787ad`), both `npm run verify` baselines and the existing liveness hashes
+(`8c8787ad` stage2-live, `9276d099` stage2-corp, `f5c4cebb` stage2-shares, `69d95c8f`
+stage2-islands) stayed byte-identical. `tests/deadzone-liveness.test.ts` pins `69d95c8f` (seed 42,
+1000 ticks) and `859d40c1` (seed 43, 1000 ticks); calibration at seed 42: 1995 `market_pay` trades
+on `haven`, 1496 on `outpost`, final-tick `ore` divergence 1500 (500 vs 2000), distances 20
+(haven–outpost through `rift`), 10 (haven–rift), 10 (rift–outpost).

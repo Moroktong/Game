@@ -5,10 +5,11 @@
  *
  * Проверяется, что:
  * - validateGeography принимает корректные секции (отсортированные копии) и
- *   отклоняет каждый вид нарушения;
+ *   отклоняет каждый вид нарушения; kind 'dead' допустим, маршрут с мёртвым
+ *   концом валиден;
  * - islandDistance считает кратчайший путь по ненаправленным маршрутам,
  *   симметричен, даёт 0 для одного острова и null для неизвестного или
- *   недостижимого;
+ *   недостижимого; мёртвый остров — такой же узел графа (waypoint);
  * - у островного мира по рынку на остров и кортежи цен/заявок с id острова;
  *   у мира без островов — прежние формы и единственный рынок DEFAULT_ISLAND;
  * - geography в каноническое состояние не входит;
@@ -126,9 +127,32 @@ describe('geography: validateGeography', () => {
     expect(() => validateGeography([{ id: 'haven', name: 5 }], undefined)).toThrow(
       /name должно быть строкой/,
     );
-    expect(() => validateGeography([{ id: 'haven', kind: 'dead' }], undefined)).toThrow(
-      /неизвестный kind/,
+    expect(() => validateGeography([{ id: 'haven', kind: 'swamp' }], undefined)).toThrow(
+      /неизвестный kind "swamp"/,
     );
+  });
+
+  it('принимает kind "dead" и маршрут с мёртвым концом (spec geo-deadzones, D1/D4)', () => {
+    const geography = validateGeography(
+      [
+        { id: 'haven', kind: 'core' },
+        { id: 'rift', kind: 'dead' },
+        { id: 'outpost', kind: 'frontier' },
+      ],
+      [
+        { from: 'haven', to: 'rift', ticks: 10 },
+        { from: 'rift', to: 'outpost', ticks: 10 },
+      ],
+    );
+    expect(geography.islands.map((island) => island.id)).toEqual(['haven', 'outpost', 'rift']);
+    expect(geography.islands.find((island) => island.id === 'rift')).toEqual({
+      id: 'rift',
+      kind: 'dead',
+    });
+    expect(geography.routes).toEqual([
+      { from: 'haven', to: 'rift', ticks: 10 },
+      { from: 'rift', to: 'outpost', ticks: 10 },
+    ]);
   });
 
   it('отклоняет малформленные маршруты', () => {
@@ -185,6 +209,26 @@ describe('geography: islandDistance', () => {
     expect(islandDistance(geography, 'haven', 'nowhere')).toBeNull();
     // Неизвестный id важнее совпадения from === to.
     expect(islandDistance(geography, 'nowhere', 'nowhere')).toBeNull();
+  });
+
+  it('считает расстояние через мёртвый промежуточный остров (waypoint, D4)', () => {
+    const geography = validateGeography(
+      [
+        { id: 'haven', kind: 'core' },
+        { id: 'rift', kind: 'dead' },
+        { id: 'outpost', kind: 'frontier' },
+      ],
+      [
+        { from: 'haven', to: 'rift', ticks: 10 },
+        { from: 'rift', to: 'outpost', ticks: 10 },
+        { from: 'haven', to: 'outpost', ticks: 100 },
+      ],
+    );
+    // Путь через мёртвую зону короче прямого маршрута: 10 + 10 против 100.
+    expect(islandDistance(geography, 'haven', 'outpost')).toBe(20);
+    expect(islandDistance(geography, 'haven', 'rift')).toBe(10);
+    expect(islandDistance(geography, 'rift', 'outpost')).toBe(10);
+    expect(islandDistance(geography, 'rift', 'rift')).toBe(0);
   });
 });
 

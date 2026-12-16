@@ -161,26 +161,47 @@ newPrice = oldPrice + oldPrice * (demand - supply) / max(demand, supply, 1) * ad
 Source: `src/core/geography.ts`, `src/core/islands.ts`, `src/core/stage2.ts`.
 
 - A stage2 scenario MAY declare `islands: [{ id, name?, kind? }]` and
-  `routes: [{ from, to, ticks }]` (`IslandConfig`, `RouteConfig`). `kind` is data only
-  (`'core' | 'frontier'`), never read by the tick loop. `routes` without `islands` is a
+  `routes: [{ from, to, ticks }]` (`IslandConfig`, `RouteConfig`). `kind` is
+  `'core' | 'frontier' | 'dead'` (optional; a missing kind means the island is alive) and is data
+  read once at world creation — `'dead'` decides market creation — never read by the tick loop.
+  `routes` without `islands` is a
   validation error. Both sections are validated by `validateGeography` at world creation;
   violations throw `geography: …` (island id grammar violations throw `islands: …` from
   `validateIslandId`).
 - Validation rules: `islands` is a non-empty array of objects with a string `id` matching the
   island grammar (`^[a-z0-9][a-z0-9-]*$`) and no duplicate ids; `name` (if present) is a string;
-  `kind` (if present) is `'core'` or `'frontier'`. Each route names two **declared** islands,
+  `kind` (if present) is `'core'`, `'frontier'` or `'dead'`. Each route names two **declared** islands,
   `from !== to`, `ticks` is an integer `>= 1`, and no unordered pair of islands is declared twice
   (`from|to` and `to|from` are the same route). `validateGeography` returns sorted copies
   (islands by `compareId(id)`, routes by `from` then `to`).
-- **One market per island.** `world.markets` is a `Map<islandId, Market>` (inherited from
+- **One market per alive island.** `world.markets` is a `Map<islandId, Market>` (inherited from
   `ActionWorld`). A scenario without an `islands` section keeps exactly one market on
   `DEFAULT_ISLAND` (`''`, `src/core/islands.ts`) and `world.geography === null`, so its step and
-  hashes are byte-identical to before. An islands scenario gets one market per declared island,
-  created in island-id order, all with the scenario's `goods` and price bounds.
+  hashes are byte-identical to before. An islands scenario gets one market per declared island
+  with `kind !== 'dead'`, created in island-id order, all with the scenario's `goods` and price
+  bounds. A dead island (`kind: 'dead'`) gets **no market**.
+- **Dead zones (GEO-07, spec geo-deadzones).** A dead island is a declared island with
+  `kind: 'dead'`: empty space with no market, no accounts, no enterprises (owner Q28). It is a
+  full graph citizen (owner Q29): routes may end at it, `islandDistance` computes to, from and
+  through it unchanged, it never blocks and adds no penalty beyond its edges' `ticks`. Crossing
+  dead space is modelled by the edges incident to a dead node — the cost/delay IS the route's
+  `ticks`; there is no separate dead-edge flag or surcharge. An account whose `island` is dead is
+  rejected at world creation with
+  `stage2: сценарий "<scenario>" счёт "<account>" не может находиться на мёртвом острове "<island>"`;
+  there is no separate enterprise check, because an enterprise inherits its account's island. An
+  all-dead `islands` section needs no special rule: every account placement fails and a scenario
+  without placeable accounts cannot satisfy the treasury requirement.
+- **Economic inertness.** A dead island has no canonical footprint: no market (hence no price
+  triples), no accounts, no enterprises, and geography is transient. Proof: `stage2-deadzone.json`
+  is an exact economic copy of `stage2-islands.json` (same goods, accounts, enterprises, policies,
+  balances, array order) with the dead island `rift` added and the routes rerouted (haven–rift 10,
+  rift–outpost 10, haven–outpost 100); its canonical hash equals the islands one for the same
+  seed (seed 42 → `69d95c8f`, seed 43 → `859d40c1`), and the shortest haven–outpost path is 20
+  ticks through `rift`, not the 100-tick direct edge.
 - **Routing rule (GEO-04).** An enterprise trades only on the market of its own island. The
   island is the island of the enterprise's **account** (`account.island`, default
-  `DEFAULT_ISLAND`); in an islands scenario every account must name a declared island, otherwise
-  `createStage2World` throws. `applyAction` `placeOrder` and `decideBotActions` read
+  `DEFAULT_ISLAND`); in an islands scenario every account must name a declared, alive island,
+  otherwise `createStage2World` throws. `applyAction` `placeOrder` and `decideBotActions` read
   `world.markets.get(enterprise.island)`; `applyAction` maps a missing market to `bad_action`
   (through its `try/catch`), `decideBotActions` treats a missing market as price `0`.
 - **Market system.** The `market` system (`stepMarkets`) steps every market in ascending island
@@ -200,15 +221,23 @@ Source: `src/core/geography.ts`, `src/core/islands.ts`, `src/core/stage2.ts`.
   their existing sort (`compareId(good)` and `compareOrder`).
 - **Distances are immutable data.** `islandDistance(geography, from, to)` runs Dijkstra over the
   undirected routes and returns the shortest distance in ticks, `0` for `from === to`, and `null`
-  for an unknown island or an unreachable one. An unknown id wins over `from === to`: an
+  for an unknown island or an unreachable one. Dead islands are ordinary nodes of that graph
+  (waypoints and endpoints). An unknown id wins over `from === to`: an
   undeclared island does not exist for the geography, so it returns `null`. Nothing in the tick
   loop consumes distances — they exist for tests, reports and later slices.
 - **Scope boundary.** This slice is a skeleton: no cargo movement or arrival times, no
-  pay-on-delivery, no price knowledge or price lag between islands, no dead zones or blockades,
-  no freight, no per-island price bounds or treasuries, no cross-island orders. The wedge between
-  island prices is a reported metric (GEO-05), not an enforced invariant.
-- The scenario `data/scenarios/stage2-islands.json` exercises the slice (two islands `haven`
-  (core) and `outpost` (frontier), one route of 48 ticks, four enterprises per island).
+  pay-on-delivery, no price knowledge or price lag between islands, no blockades, no risk or
+  hazard on crossings (needs combat), no law vacuum or dead↔alive dynamics (GEO-09 needs
+  SPC-03/POL-03, GEO-10 needs POL-04), no freight, no per-island goods or price bounds or
+  treasuries, no cross-island orders. GEO-08's full economic claim — avoided routes sustaining
+  price divergence — only becomes mechanically meaningful with cargo movement (GEO-18); this
+  slice delivers the cost graph and structural bars (dead nodes are empty, waypoints route
+  through them, hashes identical) and nothing more. The wedge between island prices is a
+  reported metric (GEO-05), not an enforced invariant.
+- The scenarios `data/scenarios/stage2-islands.json` (two islands `haven` (core) and `outpost`
+  (frontier), one route of 48 ticks, four enterprises per island) and
+  `data/scenarios/stage2-deadzone.json` (the same economy plus the dead island `rift` between
+  them) exercise the slice.
 
 ## Contracts
 

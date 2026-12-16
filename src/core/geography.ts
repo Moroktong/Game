@@ -2,10 +2,12 @@
  * География мира: объявленные острова и маршруты между ними.
  *
  * Острова — изолированные экономики (владельческий канон): у каждого свой
- * рынок и свои цены. Маршрут — неизменяемые данные: расстояние в тиках между
- * двумя островами, ненаправленное (симметричное). В этом срезе расстояния
- * никто в шаге не потребляет: грузоперевозок, времени в пути и знания о
- * ценах здесь нет.
+ * рынок и свои цены. Остров с kind: 'dead' — пустое место (мёртвая зона):
+ * рынка у него нет, он служит только узлом маршрутов, а стоимость перехода
+ * через него — ticks его рёбер (spec geo-deadzones, D4/D5). Маршрут —
+ * неизменяемые данные: расстояние в тиках между двумя островами,
+ * ненаправленное (симметричное). В этом срезе расстояния никто в шаге не
+ * потребляет: грузоперевозок, времени в пути и знания о ценах здесь нет.
  *
  * Модуль чистый: только строки и целые числа, ни случайностей, ни часов.
  * Обход всегда отсортирован по id (compareId), поэтому результат не зависит
@@ -20,8 +22,11 @@ export interface IslandConfig {
   readonly id: string;
   /** Человекочитаемое имя; необязательно. */
   readonly name?: string;
-  /** Роль острова (данные, не механика): ядро или фронтир. */
-  readonly kind?: 'core' | 'frontier';
+  /**
+   * Роль острова: ядро, фронтир или мёртвая зона ('dead' — пустое место без
+   * рынка, только узел маршрутов; читается один раз при создании мира).
+   */
+  readonly kind?: 'core' | 'frontier' | 'dead';
 }
 
 /** Маршрут между двумя островами: расстояние в тиках, ненаправленное. */
@@ -42,8 +47,8 @@ function isPositiveInt(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value > 0;
 }
 
-function isIslandKind(value: unknown): value is 'core' | 'frontier' {
-  return value === 'core' || value === 'frontier';
+function isIslandKind(value: unknown): value is 'core' | 'frontier' | 'dead' {
+  return value === 'core' || value === 'frontier' || value === 'dead';
 }
 
 /**
@@ -53,7 +58,7 @@ function isIslandKind(value: unknown): value is 'core' | 'frontier' {
  * нарушении:
  * - islands не список, пуст или содержит повтор id;
  * - id острова не проходит грамматику validateIslandId;
- * - name задан не строкой, kind — не 'core' и не 'frontier';
+ * - name задан не строкой, kind — не 'core', не 'frontier' и не 'dead';
  * - routes заданы без islands или не списком;
  * - маршрут ссылается на необъявленный остров или ведёт сам в себя;
  * - ticks не целое ≥ 1;
@@ -94,7 +99,7 @@ export function validateGeography(islands: unknown, routes: unknown): Geography 
       throw new Error(`geography: у острова "${id}" неизвестный kind "${String(entry.kind)}"`);
     }
 
-    const island: { id: string; name?: string; kind?: 'core' | 'frontier' } = { id };
+    const island: { id: string; name?: string; kind?: 'core' | 'frontier' | 'dead' } = { id };
     if (entry.name !== undefined) island.name = entry.name;
     if (entry.kind !== undefined) island.kind = entry.kind;
     sortedIslands.push(island);

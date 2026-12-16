@@ -178,3 +178,45 @@ describe('stage2: validation of geography sections (spec geo-skeleton, D1)', () 
     expect(totalMoney(world.ledger)).toBe(0);
   });
 });
+
+describe('stage2: мёртвые зоны (spec geo-deadzones, D2/D3)', () => {
+  /** Три острова: два живых и один мёртвый (узел маршрутов без рынка). */
+  const deadIslands: IslandConfig[] = [
+    { id: 'haven', kind: 'core' },
+    { id: 'rift', kind: 'dead' },
+    { id: 'outpost', kind: 'frontier' },
+  ];
+
+  it('отклоняет счёт на мёртвом острове точным сообщением D3', () => {
+    const accounts_: Stage2AccountConfig[] = [
+      ...islandAccounts(),
+      { id: 'rift-acct', name: 'Rift account', kind: 'player', balance: 0, island: 'rift' },
+    ];
+    const broken = scenario(goods(), islandEnterprises(), {
+      islands: deadIslands,
+      accounts: accounts_,
+    });
+    expect(() => createStage2World(broken, 42)).toThrow(
+      'stage2: сценарий "stage2-validation-test" счёт "rift-acct" не может находиться на мёртвом острове "rift"',
+    );
+  });
+
+  it('не создаёт рынок мёртвого острова при создании мира', () => {
+    const world = createStage2World(
+      scenario(goods(), islandEnterprises(), {
+        islands: deadIslands,
+        accounts: islandAccounts(),
+      }),
+      42,
+    );
+    expect([...world.markets.keys()]).toEqual(['haven', 'outpost']);
+    expect(world.markets.has('rift')).toBe(false);
+    expect(world.geography!.islands.map((island) => island.id)).toEqual([
+      'haven',
+      'outpost',
+      'rift',
+    ]);
+    expect(world.enterprises.map((enterprise) => enterprise.island)).toEqual(['haven', 'outpost']);
+    expect(totalMoney(world.ledger)).toBe(0);
+  });
+});

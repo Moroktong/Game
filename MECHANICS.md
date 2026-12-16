@@ -83,6 +83,7 @@ step(world)
   -> for each enterprise in ascending id: stepEnterprise(enterprise, sources of that enterprise)
   -> stepContracts(world.contracts, enterprisesById, world.ledger, world.tick)
   -> stepMarket(world.market, world.enterprises, world.ledger, world.tick)
+  -> stepSinks(world)
 ```
 
 - Enterprises are processed in ascending `enterprise.id` (`compareId`, code-unit comparison,
@@ -195,13 +196,23 @@ Closed list `POSTING_REASONS` in `src/core/ledger.ts` (mirrored by `data/rules/p
 | `trade_buy` | ship buys goods from a market (prototype) |
 | `trade_sell` | ship sells goods to a market (prototype) |
 | `trade_fee` | trade commission (prototype) |
-| `tax` | tax (prototype) |
-| `upkeep` | fleet upkeep (prototype) |
+| `tax` | market sale tax (stage 2 sinks); ship tax (prototype) |
+| `upkeep` | enterprise upkeep per tick (stage 2 sinks); fleet upkeep (prototype) |
 | `market_pay` | market trade payment (stage 2 market) |
 | `contract_pay` | contract period payment |
-| `energy_pay` | reserved for energy payments |
+| `energy_pay` | payment for consumed power (stage 2 sinks) |
 
 An unknown reason is rejected by `post()` and counted in `ledger.rejectedPostings`.
+
+## Sinks
+
+**§Sinks.** A stage2 scenario MAY define `sinks: { taxRateBp, upkeepPerTick, energyPricePerUnit }`;
+missing values are 0 (sink off). At the end of each tick, after the market step, every enterprise in
+ascending id order pays, to the treasury account: tax = round(gross sales this tick × taxRateBp /
+10000), reason `tax`; a flat upkeepPerTick, reason `upkeep`; and energyPricePerUnit × power consumed
+this tick, reason `energy_pay`. Zero amounts are not posted. A scenario with any rate above zero must
+declare exactly one treasury account. Sinks never overdraw: a posting that would make a non-mint
+account negative is rejected and counted in rejectedPostings.
 
 ## Invariants
 

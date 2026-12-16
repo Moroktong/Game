@@ -319,3 +319,25 @@ easier not to confuse with different names.
 
 **Alias rule.** A rename goes through a temporary alias; removing the alias is a separate commit
 (legacy/docs/PROCESS.md).
+
+## 20. Economic sinks in the stage 2 world: tax, upkeep, energy_pay
+
+Task 1a, spec 1a.
+
+**Decision.** A stage 2 scenario may declare `sinks: { taxRateBp, upkeepPerTick, energyPricePerUnit }`;
+missing members are `0`, which means the sink is off — existing scenarios stay unchanged. The sinks
+are applied at the end of the tick, after `stepMarket`, by `stepSinks` (`src/core/sinks.ts`): for
+every enterprise in ascending id order, tax = round(gross sales this tick × taxRateBp / 10000) with
+reason `tax`, a flat `upkeepPerTick` with reason `upkeep`, and `energyPricePerUnit` × power consumed
+this tick with reason `energy_pay`; zero amounts are not posted. A scenario with any rate above zero
+must declare exactly one `treasury` account, otherwise world creation fails. The tax base is market
+sale revenue (`market_pay`) only; contract revenue (`contract_pay`) is untaxed — revisitable.
+`energy_pay` is a utility charge on the power actually consumed by the enterprise's production
+modules regardless of source (solar or reactor) — revisitable when energy becomes a traded good.
+
+**Why.** The core world needs sinks to close the money loop, otherwise trading only grows balances.
+The prototype already had ship tax and upkeep, and the core reuses the same posting reasons. Defaults
+of zero keep every existing baseline hash bit-identical. Charging at the end of the tick keeps the
+order deterministic and lets the tax read the tick's own `market_pay` aggregates. Power is a
+distributed capability in `energy.ts`, not a traded good, so a charge per consumed unit independent
+of the source is the honest model until energy becomes tradeable.

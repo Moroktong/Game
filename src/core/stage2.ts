@@ -9,6 +9,7 @@
  *   3. stepMarket     — рынок исполняет заявки по цене на начало тика и
  *      пересчитывает цену в конце по заявкам этого тика (действует со
  *      следующего тика).
+ *   4. stepSinks — экономические стоки (налог, upkeep, energy_pay) в конце тика.
  *
  * Случайности и часов здесь нет: шаг зависит только от состояния мира и
  * действий, поэтому одинаковый seed и одинаковый список действий дают
@@ -24,7 +25,14 @@ import {
 } from './ledger';
 import { createWorld, step } from './world';
 import type { CoreScenario } from './types';
-import { compareId, type EnergySource } from './energy';
+import {
+  compareId,
+  drawPower,
+  grantPower,
+  type EnergySource,
+  type PowerRequest,
+  type Stock,
+} from './energy';
 import {
   createEnterprise,
   stepEnterprise,
@@ -34,6 +42,7 @@ import {
 import { createMarket, stepMarket, type GoodConfig, type Order } from './market';
 import { stepContracts } from './contracts';
 import { validatePolicy, type BotPolicy, type BotWorld } from './policy';
+import { parseSinkRates, stepSinks, type SinkRates, type SinkRatesInput } from './sinks';
 
 /** Начальный счёт сценария: открывается эмиссией из mint. */
 export interface Stage2AccountConfig {
@@ -57,6 +66,8 @@ export interface Stage2Scenario extends CoreScenario {
   readonly goods: readonly GoodConfig[];
   readonly accounts: readonly Stage2AccountConfig[];
   readonly enterprises: readonly Stage2EnterpriseConfig[];
+  /** Ставки экономических стоков; не задано — стоки выключены. */
+  readonly sinks?: SinkRatesInput;
 }
 
 /**
@@ -67,6 +78,13 @@ export interface Stage2Scenario extends CoreScenario {
 export interface Stage2World extends BotWorld {
   /** Источники энергии по id предприятия. */
   readonly sources: ReadonlyMap<string, readonly EnergySource[]>;
+  /** Ставки стоков: налог с продаж, содержание за тик, плата за энергию. */
+  readonly sinks: SinkRates;
+  /**
+   * Мощность, потреблённая предприятиями за текущий тик (id предприятия → мощность).
+   * Временное поле: в каноническое состояние (stage2CanonicalState) не входит.
+   */
+  powerConsumedThisTick: Record<string, number>;
 }
 
 /**
@@ -81,6 +99,18 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
   }
   if (scenario.enterprises.length === 0) {
     throw new Error(`stage2: scenario "${scenario.id}" declares no enterprises`);
+  }
+
+  const sinks = parseSinkRates(scenario.id, scenario.sinks);
+  const sinksEnabled =
+    sinks.taxRateBp > 0 || sinks.upkeepPerTick > 0 || sinks.energyPricePerUnit > 0;
+  if (sinksEnabled) {
+    const treasuries = scenario.accounts.filter((account) => account.kind === 'treasury').length;
+    if (treasuries !== 1) {
+      throw new Error(
+        `stage2: scenario "${scenario.id}" must declare exactly one treasury account when sinks are enabled, found ${treasuries}`,
+      );
+    }
   }
 
   const world = createWorld(scenario, seed);
@@ -149,25 +179,31 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
     contracts: [],
     sources,
     policies,
+    sinks,
+    powerConsumedThisTick: {},
   };
 }
 
 /**
  * Один тик этапа 2. Мутирует мир и возвращает его же.
  * Порядок: stepEnterprise (по возрастанию id предприятия), stepContracts,
- * stepMarket.
+ * stepMarket, stepSinks.
  */
 export function stepStage2(world: Stage2World): Stage2World {
   step(world);
 
   const orderedEnterprises = [...world.enterprises].sort((a, b) => compareId(a.id, b.id));
   for (const enterprise of orderedEnterprises) {
-    stepEnterprise(enterprise, world.sources.get(enterprise.id) ?? []);
+    const stockBefore = { ...enterprise.stock };
+    const sources = world.sources.get(enterprise.id) ?? [];
+    stepEnterprise(enterprise, sources);
+    world.powerConsumedThisTick[enterprise.id] = consumedPower(enterprise, stockBefore, sources);
   }
 
   const enterprisesById = new Map(world.enterprises.map((e) => [e.id, e]));
   stepContracts(world.contracts, enterprisesById, world.ledger, world.tick);
   stepMarket(world.market, world.enterprises, world.ledger, world.tick);
+  stepSinks(world);
 
   return world;
 }
@@ -179,6 +215,32 @@ export function runStage2(world: Stage2World, ticks: number): Stage2World {
     stepStage2(world);
   }
   return world;
+}
+
+/**
+ * Мощность, которую фактически получили модули производства за тик.
+ * Раздача energy.ts повторяется на копии склада ДО шага предприятия,
+ * поэтому топливо не тратится второй раз и склад мира не меняется.
+ * Модуль считается потребившим мощность, даже если затем простаивал
+ * без входов или без места на складе.
+ */
+function consumedPower(
+  enterprise: Enterprise,
+  stockBefore: Readonly<Stock>,
+  sources: readonly EnergySource[],
+): number {
+  const draw = drawPower({ ...stockBefore }, sources);
+  const requests: PowerRequest[] = [];
+  for (const module of enterprise.modules) {
+    if (module.kind !== 'production') continue;
+    requests.push({ id: module.id, power: module.powerPerTick });
+  }
+  const granted = new Set(grantPower(requests, draw.power));
+  let consumed = 0;
+  for (const request of requests) {
+    if (granted.has(request.id)) consumed += request.power;
+  }
+  return consumed;
 }
 
 function compareOrder(left: Order, right: Order): number {

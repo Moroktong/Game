@@ -12,7 +12,7 @@
  *
  * Файл ничего не знает про сценарий и рынок: на входе готовый мир этапа 2.
  */
-import { aggregateTotals } from './aggregates';
+import { aggregateKey } from './aggregates';
 import { accountIds, post } from './ledger';
 import { compareId } from './energy';
 import type { Stage2World } from './stage2';
@@ -98,14 +98,13 @@ export function stepSinks(world: Stage2World): void {
   const enterprises = [...world.enterprises].sort((a, b) => compareId(a.id, b.id));
 
   for (const enterprise of enterprises) {
-    const totals = aggregateTotals(
-      world.ledger.aggregates,
-      enterprise.accountId,
+    const marketPayKey = aggregateKey(
       world.tick,
-      world.tick + 1,
-      ['market_pay'],
+      enterprise.accountId,
+      'market_pay',
+      'in',
     );
-    const grossMarketPay = totals.incomeByReason['market_pay'] ?? 0;
+    const grossMarketPay = world.ledger.aggregates.get(marketPayKey)?.amount ?? 0;
     const tax = Math.round((grossMarketPay * rates.taxRateBp) / 10000);
     if (tax > 0) {
       post(world.ledger, enterprise.accountId, treasuryId, tax, 'tax');

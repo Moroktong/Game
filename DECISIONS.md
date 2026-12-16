@@ -407,3 +407,29 @@ committed state, not the working tree.
 recalibration would turn into a CI change; adding a metrics block to the CLI — a human-readable
 report layer is deferred to a future spec; extra assertions on hash-visible state — that would be
 a mechanic, not an observation.
+
+## 24. stage2-live contract fixture N5: over-committed ore contract
+
+Task 1d, spec 1d (Part B); addresses reviewer note N5 of spec 1b.
+
+**Decision.** Replace `contracts[49]` in `data/scenarios/stage2-live.json`. The old fixture was a
+deliberately unfulfillable contract: `mine-01 -> smelter-02`, `metal`, 1 per 10 ticks at 1000.
+`mine-01` produces only ore, so it could never deliver and terminated at tick 30 after three
+misses with zero payments. The new fixture is an economically motivated over-committed ore
+contract with the same fixed terms (`from: mine-01`, `to: smelter-02`, `good: ore`, `periodTicks:
+10`, perpetual, `pricePerUnit: 1000`), `quantityPerPeriod: 6`. `mine-01` starts with an initial
+stock of 30 ore (storage limit unchanged at 60). `mine-01` now contracts 36 ore per period against
+production of 30 — 20 % over-commitment. Under seed 42, 1000 ticks, the contract delivers at
+ticks 10, 20, 30, 40 and 50 (5 payments), misses first at tick 60, and terminates at tick 80;
+`contracts[0]` survives throughout. The stage2-live canonical hash (seed 42, 1000 ticks) rotates
+`124af1af` -> `8c8787ad`. All other baseline hashes are unchanged (`e330a76c`, `7f18f2ed`,
+`9ac6efb1`, `5c308457`, `ba69e527`).
+
+**Why.** A contract that fails because its seller cannot produce the good at all is a synthetic
+crash fixture, not a living-world event. Over-commitment is an ordinary economic mistake: a mine
+with two delivery obligations exceeding its output drains its initial stock, satisfies five
+periods, then starves and terminates through the ordinary miss-counting path. The deliberate hash
+change is isolated in its own commit with this ADR (rotation policy D7); the liveness thresholds
+and all other scenarios are untouched.
+
+**Hash rotation.** `124af1af` -> `8c8787ad` (stage2-live / seed 42 / 1000 ticks only).

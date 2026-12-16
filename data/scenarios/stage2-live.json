@@ -338,7 +338,9 @@
     {
       "id": "mine-01",
       "accountId": "acc-mine-01",
-      "stock": {},
+      "stock": {
+        "ore": 30
+      },
       "sources": [
         {
           "kind": "solar",
@@ -2464,8 +2466,8 @@
     {
       "from": "mine-01",
       "to": "smelter-02",
-      "good": "metal",
-      "quantityPerPeriod": 1,
+      "good": "ore",
+      "quantityPerPeriod": 6,
       "pricePerUnit": 1000,
       "periodTicks": 10
     }

@@ -31,7 +31,7 @@ const WARMUP = 100;
 /** Льготный период S3: отказы проводок на тиках 1..50 допустимы. */
 const REJECT_GRACE_TICKS = 50;
 /** Канонический хеш stage2-live (seed 42, 1000 тиков) — как в CLI. */
-const EXPECTED_FINAL_HASH = '124af1af';
+const EXPECTED_FINAL_HASH = '8c8787ad';
 /** Потолок цены товара parts из сценария, в сотых долях кредита. */
 const EXPECTED_PARTS_CAP = 10000;
 /** Доля потолка, у которой должна держаться цена parts (0.8 × cap = 8000). */

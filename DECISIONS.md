@@ -502,3 +502,41 @@ the merge-by-sorted-system-id apply pass is documented in MECHANICS.md but delib
 implemented; storing mechanic rng state in the world — it would enter the canonical state and
 change hashes; an open flag set — a typo in a scenario would silently do nothing instead of failing
 loud at world creation.
+
+## 26. Ownership register: shares in basis points beside the ledger
+
+Task corp-ownership, spec corp-ownership.
+
+**Decision.** A share register (`Ownership`, `src/core/ownership.ts`) is kept BESIDE the money book,
+not inside it: `holdings` maps `holderId -> companyId -> bp` and is loaded once at world creation
+from the new optional scenario key `ownership` (`{holder, company, bp}` rows, both ids must be
+declared enterprises, each row applied with `issueShares`). A share is an integer number of basis
+points with `FULL_CAPITAL_BP = 10000` as the full capital of a company. Registration, transfer and
+canonical form never keep zero entries. Book and register change together through ONE atomic
+function, `executeShareDeal(ledger, ownership, deal)`: it validates every register-side condition
+first, then calls `post(..., 'trade_buy')`, then applies the already validated transfer, so a
+rejected posting cannot leave a half-applied deal and a failed transfer cannot move money.
+`stage2CanonicalState` appends `ownership` (rows sorted by holder, then company) as its LAST key and
+ONLY when the register is non-empty, so the six golden hashes stay byte-identical. Share deals reuse
+the existing posting reason `trade_buy`. No new system in the default registry, no new action, no
+market or contracts change; the register is read-only observation for every existing mechanic.
+
+**Why.** Money already has one book with one posting point; capital gets the same shape so that a
+later corporate mechanic (dividends, votes, control) cannot invent a second, inconsistent way to move
+ownership. Basis points keep shares integral like money — no floats, no rounding drift — and one
+deal function makes "money moved but shares did not" structurally impossible. Appending the register
+to the canonical state only when non-empty keeps determinism without rotating a single existing
+hash: scenarios that declare no `ownership` rows serialize exactly as before.
+
+**Deferred.** Dedicated `share_buy`/`share_sell` posting reasons — they would touch the protected
+mirror `data/rules/posting-reasons.json` (`POSTING_REASONS` is a closed list of 9); share trading via
+the market module or bots; share price, dividends, votes, control effects, holdings as gameplay
+groups, licences, and any player action.
+
+**Rejected alternatives.** Shares as money on dedicated ledger accounts — the ledger would mix
+capital with credits and `totalMoney() === 0` would stop meaning what it says; shares in the
+enterprise record — canonically adjacent but it would put a register inside every enterprise and
+force a per-enterprise migration; unconditional `ownership: []` key in the canonical state — rotates
+all six golden hashes for no gameplay gain; two separate calls (`post` then `transferShares`) left to
+the caller — invites half-applied deals; a control threshold in the mechanics — a reporting-only
+metric is enough until control rules exist.

@@ -54,6 +54,13 @@ import {
   validateIslandId,
 } from './islands';
 import { runSystems, validateFlags, type MechanicsSystem } from './systems';
+import {
+  createOwnership,
+  hasHoldings,
+  issueShares,
+  ownershipCanonical,
+  type Ownership,
+} from './ownership';
 
 /** Начальный счёт сценария: открывается эмиссией из mint. */
 export interface Stage2AccountConfig {
@@ -89,6 +96,13 @@ export interface Stage2EnterpriseConfig extends EnterpriseConfig {
   readonly policy?: BotPolicy;
 }
 
+/** Доля из сценария: держатель, компания и размер доли в базисных пунктах. */
+export interface OwnershipRow {
+  readonly holder: string;
+  readonly company: string;
+  readonly bp: number;
+}
+
 /** Данные сценария этапа 2: ядро плюс товары, счета, предприятия и договоры. */
 export interface Stage2Scenario extends CoreScenario {
   readonly goods: readonly GoodConfig[];
@@ -103,6 +117,8 @@ export interface Stage2Scenario extends CoreScenario {
    * Не задано — пустой набор.
    */
   readonly flags?: Record<string, boolean>;
+  /** Доли предприятий-держателей; не задано — реестр пуст. */
+  readonly ownership?: readonly OwnershipRow[];
 }
 
 /**
@@ -115,6 +131,10 @@ export interface Stage2World extends BotWorld {
   readonly sources: ReadonlyMap<string, readonly EnergySource[]>;
   /** Ставки стоков: налог с продаж, содержание за тик, плата за энергию. */
   readonly sinks: SinkRates;
+  /**
+   * Реестр долей. В каноническое состояние входит только при наличии записей.
+   */
+  readonly ownership: Ownership;
   /**
    * Мощность, потреблённая предприятиями за текущий тик (id предприятия → мощность).
    * Временное поле: в каноническое состояние (stage2CanonicalState) не входит.
@@ -306,11 +326,36 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
     );
   }
 
+  // Реестр долей: держатель и компания — объявленные предприятия;
+  // issueShares отсеивает нецелые и неположительные bp, самовладение и перебор капитала.
+  const ownership = createOwnership();
+  const ownershipRows = scenario.ownership ?? [];
+  for (let index = 0; index < ownershipRows.length; index += 1) {
+    const row = ownershipRows[index];
+    const label = `ownership[${index}]`;
+    if (!seenEnterprises.has(row.holder)) {
+      throw new Error(
+        `stage2: сценарий "${scenario.id}" ${label}: держатель "${row.holder}" не объявлен среди предприятий`,
+      );
+    }
+    if (!seenEnterprises.has(row.company)) {
+      throw new Error(
+        `stage2: сценарий "${scenario.id}" ${label}: компания "${row.company}" не объявлена среди предприятий`,
+      );
+    }
+    if (!issueShares(ownership, row.holder, row.company, row.bp)) {
+      throw new Error(
+        `stage2: сценарий "${scenario.id}" ${label}: не удалось разместить ${row.bp} bp компании "${row.company}" за "${row.holder}"`,
+      );
+    }
+  }
+
   return {
     ...world,
     market,
     enterprises,
     contracts,
+    ownership,
     sources,
     policies,
     sinks,
@@ -440,7 +485,8 @@ function compareOrder(left: Order, right: Order): number {
 
 /**
  * Канонический вид динамического состояния этапа 2: тик, seed, rng, балансы,
- * проводки, цены, склады предприятий, заявки и контракты. Сценарий и источники
+ * проводки, цены, склады предприятий, заявки и контракты. Реестр долей идёт
+ * последним ключом и только когда он не пуст. Сценарий и источники
  * энергии — неизменяемый вход, в хеш не входят.
  */
 export function stage2CanonicalState(world: Stage2World): string {
@@ -463,7 +509,7 @@ export function stage2CanonicalState(world: Stage2World): string {
     order.quantity,
   ];
 
-  return JSON.stringify({
+  const canonical: Record<string, unknown> = {
     tick: world.tick,
     seed: world.seed,
     rng: world.rng.state,
@@ -494,7 +540,15 @@ export function stage2CanonicalState(world: Stage2World): string {
       c.consecutiveMisses,
       c.terminated,
     ]),
-  });
+  };
+
+  // Реестр долей входит в каноническое состояние только при наличии записей:
+  // у сценариев без долей ключа нет вовсе и хеши не меняются.
+  if (hasHoldings(world.ownership)) {
+    canonical.ownership = ownershipCanonical(world.ownership);
+  }
+
+  return JSON.stringify(canonical);
 }
 
 /** Хеш состояния этапа 2: FNV-1a от канонического вида. */

@@ -176,6 +176,37 @@ Source: `src/core/contracts.ts`.
   `stepContracts`. Contracts are added only by the `createContract` action.
 - No fines, no manual cancellation. `stepContracts` iterates in `(from, to, good)` order.
 
+## Ownership register
+
+Source: `src/core/ownership.ts`.
+
+- The share register is kept **beside** the money book: `Ownership = { holdings }`, where
+  `holdings` is `holderId -> companyId -> bp` (both ids are enterprise ids). It never moves money
+  by itself; the ledger stays the only place where balances change.
+- A share is **integer basis points**: `FULL_CAPITAL_BP = 10000` is the full capital of one company
+  (`1 bp = 0.01%`). `heldShares`, `totalHeld` and `freeFloat = FULL_CAPITAL_BP - totalHeld` read the
+  register; `issueShares` issues out of the free float and `transferShares` moves bp between
+  holders. Both reject non-integer or non-positive `bp`, self-holding (`holder === companyId`),
+  self-transfer and over-issue past `FULL_CAPITAL_BP`, and both roll back completely on failure.
+  Empty entries are deleted together with an empty inner map: the register never stores `0`.
+- `executeShareDeal(ledger, ownership, deal)` is the ONE atomic deal function: it validates every
+  register-side condition first, then posts `post(ledger, buyerAccount, sellerAccount, priceCents,
+  'trade_buy')`, then applies the already validated transfer. Money moves only if the share
+  transfer is valid, shares move only if the posting succeeded; a failed side leaves BOTH sides
+  untouched.
+- `validateOwnership` returns the list of broken register invariants (empty list = healthy):
+  non-integer or non-positive `bp`, `totalHeld > FULL_CAPITAL_BP` for a company, `holder === company`.
+- Canonical state: `ownershipCanonical` is `[holder, company, bp]` sorted by `(holder, company)`
+  with plain string comparison, and `stage2CanonicalState` appends it as the last key `ownership`
+  **only when the register is non-empty** (`hasHoldings`). Scenarios without shares therefore hash
+  byte-identically to before.
+- Reporting only: `ownershipStats` counts `companies`, `heldEntries`, `totalHeldBp` and
+  `controlling` — companies where a single holder owns strictly more than `5000 bp`. The control
+  threshold is a metric, not a game rule: control has no effect on anything yet.
+- Share deals reuse the posting reason `trade_buy`; dedicated `share_buy`/`share_sell` reasons are
+  deferred (they would touch the protected mirror `data/rules/posting-reasons.json`). No new system
+  in the default registry, no new action, no market or contracts change.
+
 ## Energy
 
 Sources: `src/core/energy.ts`, `src/core/enterprise.ts`.
@@ -256,6 +287,11 @@ account negative is rejected and counted in rejectedPostings.
 creation, in array order, with exactly the semantics of the `createContract` action; omitted
 `totalPayments` means PERPETUAL (-1). Seeding does not check enterprise solvency.
 
+A stage2 scenario MAY also define a top-level `ownership` array of `{holder, company, bp}` rows
+(`OwnershipRow`). At world creation every `holder` and `company` must be a declared enterprise,
+and each row is applied with `issueShares`, so non-integer or non-positive `bp`, self-holding and
+over-issue past `FULL_CAPITAL_BP` throw. Omitted `ownership` means an empty register.
+
 ## Metrics
 
 **§Metrics.** `src/core/metrics.ts` holds pure observation helpers over world state:
@@ -296,6 +332,11 @@ Enforcement points: `tests/golden.test.ts` asserts all six on every test run;
 Rotation policy (D7): a deliberate hash change requires an ADR recording what changed, why, and
 old → new hashes, and lands in its own isolated commit (the change, the pinned value, the ADR).
 
+Spec `corp-ownership` (the ownership register) leaves all six hashes **unchanged**: the register
+enters `stage2CanonicalState` as one extra key and only when it is non-empty, so scenarios without
+`ownership` rows serialize exactly as before. The new scenario `stage2-corp` and its liveness test
+`tests/corp-liveness.test.ts` pin their own hash (`9276d099`, seed 42, 1000 ticks) separately.
+
 ## Invariants
 
 - The sum of all balances, including `mint`, is `0` (`totalMoney(ledger) === 0`); `checkInvariant`
@@ -306,5 +347,9 @@ old → new hashes, and lands in its own isolated commit (the change, the pinned
 - Money is integer cents everywhere.
 - All randomness comes from the world's `rng` state; no system clock, no `Math.random`.
 - The same seed and the same list of actions produce the same `stateHash`.
+- Register invariants (`validateOwnership` returns `[]`): every stored `bp` is an integer `> 0`,
+  a company holds at most `FULL_CAPITAL_BP = 10000` bp in total, and no enterprise holds shares in
+  itself; zero entries are deleted, never stored. `executeShareDeal` changes book and register
+  together or not at all.
 - `src/core` is pure: no DOM, `Date.now`, `new Date`, `Math.random`, timers, `process`, `fetch`,
   `node:fs`, and no import of `src/prototype` (`tests/purity.test.ts`).

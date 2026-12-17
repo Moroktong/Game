@@ -941,3 +941,15 @@ orders, multi-good island pricing.
 **Why.** The commit flow and the history rules lived only in legacy docs; the root docs must be the single source of truth. One-file-per-commit does not fit the spec → implementation → review → state flow.
 
 **Rejected.** Reviving one-file-per-commit (splits atomic implementations); rewriting historical specs in place (destroys the review trail); adding a `check:invariants` alias now (no value while `npm test` covers it).
+
+## ADR 34: Sync PR #38 merged via squash (owner misclick); local main aligned to origin/main
+
+Date: 2026-12-17. Status: accepted (operational record).
+
+PR #38 (head branch task-sync-2026-12-17, 87 commits, head 6ad2e1499860afd47e74236c82d84945d23dfb85) was merged into main by the owner via GitHub «Squash and merge» — a misclick; at that moment the repository offered only squash. Result: origin/main = e96bf987d5e6e8ec8d7a3756eda38e8948931c4a, a single-parent squash commit (parent 36e8af970d10e35bcdcff047df7d92a20b46d754) titled "Sync main: stage 2 geography + documentation cleanup (87 commits) (#38)".
+
+Content integrity was verified before any action: tree of e96bf987 equals tree of 6ad2e149 (8551150b147333dfeb31c6cba83c8d00158b78c6); after aligning local main, `npm run verify` passed all 5 steps (stateHash e330a76c, 7f18f2ed) and `npm test` passed 33 files / 421 tests. No content was lost.
+
+History: the 87-commit chain (spec → impl → review per slice) is preserved locally by tag `archive/pre-squash-2026-12-17` → 6ad2e149 and remains viewable on GitHub in PR #38 (Commits tab). The first-parent line of main carries one squashed commit instead. Undo was impossible (the repository ruleset forbids force-pushes to main) and unnecessary (trees are equal).
+
+Decisions: (1) local main was reset to origin/main (e96bf987) so future PRs diff cleanly; future slices build on e96bf987. (2) For future sync PRs the owner should enable «Allow merge commits» in repository settings (Settings → General → Pull Requests) — pending owner action. (3) The remote head branch was auto-deleted by GitHub after merge; its full history stays reachable via PR #38.

@@ -183,7 +183,9 @@ export interface Stage2Scenario extends CoreScenario {
    * открытия (пороги строго растут). Не задано — реестра технологий в мире
    * нет (world.techs === undefined), действий tech_buy и ключа `techs` в
    * каноническом состоянии нет, и шаг идёт байт в байт как раньше. Секция
-   * techs без секции planet — ошибка валидации (D2).
+   * techs без секции planet — ошибка валидации (D2). Необязательное поле
+   * `slotPrice` (spec licences, D1) включает ёмкость и лицензии технологии;
+   * без него технология лицензировать нельзя (capacity_disabled).
    */
   readonly techs?: readonly TechConfig[];
 }
@@ -390,6 +392,13 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
     goodIds.add(good.id);
   }
 
+  // id технологий для валидации хука лицензий (spec licences, D6): хук может
+  // ссылаться только на технологии лестницы сценария.
+  const techIds = new Set<string>();
+  for (const tech of scenario.techs ?? []) {
+    techIds.add(tech.id);
+  }
+
   for (const config of scenario.enterprises) {
     if (seenEnterprises.has(config.id)) {
       throw new Error(`stage2: предприятие "${config.id}" объявлено в сценарии дважды`);
@@ -417,7 +426,7 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
 
     // Валидируем и сохраняем политику, если есть
     if (config.policy) {
-      validatePolicy(config.id, config.policy, goodIds);
+      validatePolicy(config.id, config.policy, goodIds, techIds);
       policies.set(config.id, config.policy);
     }
   }

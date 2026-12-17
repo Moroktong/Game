@@ -504,6 +504,68 @@ Sources: `src/core/planet.ts`, `src/core/action.ts`, `src/core/policy.ts`,
   `market_pay` burn leg to mint. Zero rejected postings; frozen hash `81f9b6c8`
   (`tests/planet.test.ts`).
 
+## Technologies (spec tech-ladder)
+
+Sources: `src/core/tech.ts`, `src/core/action.ts`, `src/core/policy.ts`,
+`src/core/stage2.ts`, `data/scenarios/stage2-techs.json`, `tests/tech.test.ts`.
+
+- Optional scenario section `techs: [{id, basePrice, priceFloor, openAtReceived}]`, sibling of
+  `planet` (world-level, single ladder). `basePrice` integer `>= 1`, `priceFloor` integer with
+  `1 <= priceFloor <= basePrice`, `openAtReceived` integer `>= 1`; thresholds MUST strictly
+  increase down the array; ids are unique. A `techs` section without a `planet` section is a
+  validation error — the planet is the sole source of technologies. Missing section means
+  `world.techs === undefined`, no `tech_buy` actions, no `techs` canonical key: existing
+  scenarios stay byte-identical.
+- Lifecycle (TEC-01/02, owner Q3 answer): the tier status is a PURE DERIVED function and is
+  never stored. The planet development metric is `totalReceived(world)` = sum over all goods of
+  the planet's `received` units (PLN-04; `0` without a planet). Tier `k` (1-based array order) is
+  OPENED iff `totalReceived >= openAtReceived[k]`; tier `k` is BUYABLE in space iff tier `k` is
+  opened AND tier `k+1` exists and is opened — a technology becomes obsolete at the planet
+  first. The last tier can be opened but is never buyable: there is no successor.
+- Price curve (TEC-03, owner Q12/Q25 ruling), integers only, per technology:
+  `price(0) = basePrice`; after each successful purchase
+  `price(n+1) = max(priceFloor, trunc(price(n) × 7000 / 10000))` (30 % cheaper, iterative trunc,
+  the same trunc discipline as market price deltas). Buyer `n+1` pays `price(n)`; `n` is the
+  per-technology purchase counter — monotone, never reset, decoupled from any licence lifecycle.
+- Action `tech_buy` (`TechBuyAction {type: 'tech_buy', enterprise, tech}`) goes through
+  `applyAction` like every other action. Guards before any posting: `tech.no_techs` (the world
+  has no techs section), `tech.unknown_enterprise`, `tech.unknown_tech`, `tech.not_buyable` (the
+  D3 gate), `tech.already_owned` (the enterprise already holds the technology),
+  `tech.insufficient_funds` (balance < cost); a posting failure is `tech.post_failed` with no
+  state change. Effect: `post(enterprise.account → mint, cost, 'market_pay')` — the same burn
+  class as `planet_buy` (ADR 36): the mint balance rises, so money leaves circulation. On
+  success the purchase counter grows by one and the enterprise joins the technology's owner set.
+- Ownership registry (D6): each technology has a set of owning enterprise ids; an enterprise may
+  hold many technologies, a technology many owners; duplicates are rejected. A technology can
+  ONLY be bought from the planet and can NEVER be sold (owner ruling 2026-12-17 00:22).
+- Policy hook `techBuy?: {fractionBp}` on `BotPolicy` (integer `1..10000`, checked by
+  `validatePolicy`). When present and `world.techs` exists, `decideBotActions` emits at most ONE
+  `tech_buy` per bot per tick: the FIRST technology in scenario array order that is buyable
+  (D3), not already owned, and whose cost fits `trunc(balance × fractionBp / 10000)`. The budget
+  is a guard only — the balance and the remaining-money bookkeeping for orders are untouched.
+  Absent field or absent `world.techs` → no technology actions and byte-identical old behaviour.
+- Canonical state (D8): conditional key `techs` appended LAST, after `planet`; present iff the
+  scenario has a `techs` section (even with no purchases). Value is rows
+  `[techId, n, ownersSorted]` sorted by technology id, owners sorted by id. Tier status is not
+  stored (it is derived from the planet) and the technology configuration (`basePrice`,
+  `priceFloor`, `openAtReceived`) is not hashed.
+- The purchase posting reason is `market_pay` — the same deliberate stretch as `planet_buy`;
+  a dedicated `tech_pay` reason is an owner-merge follow-up because `POSTING_REASONS` is a
+  closed list in the protected ledger and reason data.
+- Calibration (`data/scenarios/stage2-techs.json`, seed 42, 1000 ticks): the miner's 5000 ore
+  crashes the local ore price below the planet bid and sells everything to the planet on tick 3
+  (`received(ore) = 5000`, `totalReceived` crosses both 1000 and 3000); the two buyers with
+  `techBuy: {fractionBp: 5000}` and 300000 each buy `smelting` on tick 4 — 50000 then 35000
+  (burn sum 85000, exactly two `market_pay` postings to mint); `refining` (last tier) is never
+  buyable. Final canonical `techs` = `[['refining', 0, []], ['smelting', 2, ['buyer1',
+  'buyer2']]]`. Zero rejected postings; frozen hash `6731213f` (`tests/tech.test.ts`).
+- Deferred (documented, not built): island restriction (no island check this slice — the planet
+  is world-level); the effect of technologies on production/capabilities (TEC-04/TEC-10 pending
+  owner input on what bonuses modify); licences (TEC-06/08/09 — sellable and revocable per the
+  owner ruling, separate spec); TEC-07 price drift with active licences is superseded by the Q25
+  ruling (licences affect capacity, not price); infinite technologies (the engine is agnostic —
+  a scenario may list any number of tiers; owner confirm #5 pending); dedicated `tech_pay` reason.
+
 ## Ownership register
 
 Source: `src/core/ownership.ts`.

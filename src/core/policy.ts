@@ -9,11 +9,13 @@ import { compareId } from './energy';
 import { balance } from './ledger';
 import { stockOf, storageLimit, type Enterprise } from './enterprise';
 import { planetAsk, planetBid } from './planet';
+import { isTechBuyable, techPrice } from './tech';
 import {
   applyAction,
   type PlaceOrderAction,
   type PlanetBuyAction,
   type PlanetSellAction,
+  type TechBuyAction,
   type ActionWorld,
 } from './action';
 import type { OrderSide } from './market';
@@ -30,10 +32,22 @@ export interface BotPolicyGood {
   readonly reserve?: number;
 }
 
+/** Хук покупки технологий (spec tech-ladder, D7). */
+export interface BotTechBuyPolicy {
+  /** Доля баланса предприятия на одну покупку, целое 1..10000 (10000 — весь). */
+  readonly fractionBp: number;
+}
+
 /** Политика одного предприятия: набор правил по товарам. */
 export interface BotPolicy {
   /** Правила по товарам; порядок не важен, decideBotActions сортирует по id. */
   readonly goods: readonly BotPolicyGood[];
+  /**
+   * Покупка технологий (spec tech-ladder, D7): не задано — хук выключен и
+   * поведение бота байт в байт прежнее. Задано — не более одной покупки
+   * технологии за тик в пределах бюджета trunc(баланс × fractionBp / 10000).
+   */
+  readonly techBuy?: BotTechBuyPolicy;
 }
 
 /** Мир с политиками ботов. Расширяет ActionWorld для доступа к applyAction. */
@@ -43,16 +57,23 @@ export interface BotWorld extends ActionWorld {
 }
 
 /**
- * Решение бота: рыночная заявка или действие планеты (spec planet-anchor).
+ * Решение бота: рыночная заявка, действие планеты (spec planet-anchor) или
+ * покупка технологии (spec tech-ladder).
  *
  * У действий планеты поле товара называется `goodId` (D3/D4), а стороны нет
- * вовсе — сторона задана типом. Необязательные `good`/`side` в типе нужны
+ * вовсе — сторона задана типом. У покупки технологии полей товара, стороны и
+ * количества нет вовсе. Необязательные `good`/`side`/`quantity` в типе нужны
  * только для совместимости с существующими вызовами, которые читают решение
- * как заявку (tests/policy.test.ts: action.good, action.side): в самих
- * действиях планеты этих полей нет.
+ * как заявку (tests/policy.test.ts: action.good, action.side, action.quantity):
+ * в самих действиях планеты и технологии этих полей нет.
  */
-export type BotDecision = (PlaceOrderAction | PlanetSellAction | PlanetBuyAction) &
-  Readonly<{ good?: string; side?: OrderSide }>;
+export type BotDecision = (
+  | PlaceOrderAction
+  | PlanetSellAction
+  | PlanetBuyAction
+  | TechBuyAction
+) &
+  Readonly<{ good?: string; side?: OrderSide; quantity?: number }>;
 
 /**
  * Валидирует политику предприятия.
@@ -126,6 +147,14 @@ export function validatePolicy(
       }
     }
   }
+
+  // Хук технологий (spec tech-ladder, D7): fractionBp — целое 1..10000.
+  if (policy.techBuy !== undefined) {
+    const v = policy.techBuy.fractionBp;
+    if (!Number.isInteger(v) || v < 1 || v > 10000) {
+      throw new Error(`policy: предприятие "${owner}" — techBuy.fractionBp должно быть целым от 1 до 10000, получено ${v}`);
+    }
+  }
 }
 
 /**
@@ -139,6 +168,14 @@ export function validatePolicy(
  * - ветка покупки: если ask планеты ниже локальной цены рынка — planet_buy на
  *   min(место на складе, floor(деньги / ask)) вместо рыночной покупки.
  * Без планеты (world.planet пуст или null) решение байт в байт как раньше.
+ *
+ * Технологии (spec tech-ladder, D7): если в политике задан `techBuy`, а в мире
+ * есть реестр технологий, бот за тик заявляет не более ОДНОЙ покупки
+ * технологии — первой по порядку массива сценария, которая покупаема (D3), ещё
+ * не принадлежит предприятию и по цене укладывается в бюджет
+ * trunc(баланс × fractionBp / 10000). Бюджет — только гард: учёт остатка денег
+ * для заявок и склады хук не меняет. Нет хука или нет реестра — действий
+ * технологии нет, прежние сценарии байт в байт те же.
  */
 export function decideBotActions(
   world: BotWorld,
@@ -244,6 +281,27 @@ export function decideBotActions(
           }
         }
       }
+    }
+  }
+
+  // Технологии (spec tech-ladder, D7): хук techBuy. Только если поле задано в
+  // политике и в мире есть реестр технологий; иначе — ни одного действия и
+  // поведение байт в байт прежнее. Не более одной покупки за тик: первая по
+  // порядку массива сценария технология, покупаемая в космосе (D3), ещё не
+  // принадлежащая предприятию и укладывающаяся ценой в бюджет
+  // trunc(баланс × fractionBp / 10000). Баланс и remainingMoney хук не меняет.
+  const techBuy = policy.techBuy;
+  const techs = world.techs;
+  if (techBuy !== undefined && techs !== undefined) {
+    const budget = Math.trunc(
+      (balance(world.ledger, enterprise.accountId) * techBuy.fractionBp) / 10000,
+    );
+    for (const tech of techs.techs) {
+      if (!isTechBuyable(world, tech.id)) continue;
+      if (techs.owners.get(tech.id)?.has(enterprise.id) === true) continue;
+      if (techPrice(world, tech.id) > budget) continue;
+      actions.push({ type: 'tech_buy', enterprise: enterprise.id, tech: tech.id });
+      break;
     }
   }
 

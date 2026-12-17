@@ -787,3 +787,65 @@ parameter `deposits: readonly Deposit[] = []`; keeping it optional leaves existi
 **Deferred.** GEO-12 planetless economics, GEO-13/GEO-14 claims, GEO-15 boom/bust validation,
 GEO-16 outpost vulnerability, GEO-18 cargo in transit and pay-on-delivery, cross-island orders,
 per-island goods and price bounds, deposit discovery or depletion events, fuel logistics, UI.
+
+## 31. Frontier boom/bust validation
+
+Spec `spec/geo-boom.md` (GEO-15). Validation-only slice: the frontier business cycle
+(rush -> oversupply -> price collapse -> stranded capital) is demonstrated with a new scenario and
+a new liveness test, with zero engine change.
+
+**D1. GEO-15 is emergent, not a new mechanism: delivered as scenario data + liveness test with
+zero engine change; all constituent mechanics already on main (MKT-02 price dynamics, GEO-11
+deposits, storage limits, bot policies).** No file under `src/` was created, modified or deleted;
+no new posting reason, action, canonical key or RNG use.
+
+**D2. The "rush" is expressed as three extractor enterprises sharing one deposit allowance on a
+single frontier island (shared per-(island,good) allowance in enterprise-id order).**
+`fringe:extractor-1/2/3` produce 10 ore per tick each; the one `Deposit` for (`fringe`, `ore`) is
+consumed by them in ascending enterprise-id order, so the later extractors see the allowance
+after the earlier ones.
+
+**D3. The bust trigger is buyer saturation (stock reaches buyUpTo); money exhaustion
+(maxByMoney = 0) is the equivalent alternative path. No engine change for either.**
+The buyer `fringe:buyer` stops posting buy orders when its stock reaches `buyUpTo` 2000; from
+then on `demand = 0` while `supply > 0`. The policy rule `maxByMoney = Math.floor(remainingMoney /
+marketPrice)` is the other way demand disappears, and it needs no code either.
+
+**D4. "Stranded capital" is validated as the pre-transit observable: unsold stock at full
+storage, idle production, stalled deposit cumulative, plateaued extractor balances. The
+in-transit leg is GEO-18 and stays deferred.** There is no cargo/transit state on main, so the
+"working capital locked for the duration of transit" leg cannot be shown today.
+
+**D5. FIN-10 is an outcome ("assets exist, buyers and money do not"), not a prerequisite;
+FIN-09/FIN-10 mechanisms (liquidity-filter valuation, credit, defaults) remain unimplemented and
+nothing was added for them here.** The bust produces that outcome with the current engine alone.
+
+**D6. Price collapse is bounded: prices move inside [floor, cap] only; "collapse" means a fall to
+the floor at ~adjustRateBp per tick, not an unbounded crash.** `stepMarket` clamps the new price
+into `[floor, cap]`, so the collapse in `stage2-boom` ends exactly at the floor 500 with no
+overshoot.
+
+**New scenario `data/scenarios/stage2-boom.json`.** One island `fringe` (kind `frontier`), no
+routes; one good `ore` (basePrice 1000, adjustRateBp 200, floor 500, cap 2000); accounts
+`acc-treasury` (treasury, 0), `acc-extractor-1/2/3` (0 each) and `acc-buyer` (10,000,000), all on
+`fringe`; enterprises `fringe:extractor-1/2/3` (production 10 ore/tick, `powerPerTick` 0, storage
+limit 300, policy `sellAbove 0` / `reserve 0`) and `fringe:buyer` (storage limit 3000, policy
+`buyUpTo 2000`); deposit `fringe`/`ore` with `initialYield` 30, `floorYield` 3, `decayStepUnits`
+50. No contracts, no sinks, no sources, no ownership, no shareMarket.
+
+**Calibration (seed 42, 1000 ticks).** Peak price 2000 (the cap, G1 >= 1900), final price 500 (the
+floor, G2), 900 ore stranded over the three extractors (3 x 300, G3 >= 600), deposit cumulative
+2900 at t = 500 and at t = 1000 (G4), final yield 3 === `floorYield` < `initialYield` 30 (G5),
+extractor balances 1,142,803 / 1,136,803 / 1,128,803 cents, each >= 100,000 and identical at
+t = 500 and t = 1000 (G6); buyer final stock 2000 (saturation). Pinned hashes in
+`tests/boom-liveness.test.ts`: seed 42 -> `6a6dab5c`, seed 43 -> `209307ea`.
+
+**Verification.** All six golden hashes (`e330a76c`, `7f18f2ed`, `9ac6efb1`, `5c308457`,
+`ba69e527`, `8c8787ad`), both `npm run verify` baselines and the existing liveness hashes
+(`8c8787ad` stage2-live, `9276d099` stage2-corp, `f5c4cebb` stage2-shares, `69d95c8f` /
+`859d40c1` stage2-islands/deadzone, `a5ee7979` / `57686967` stage2-frontier) stayed
+byte-identical: the slice adds a scenario and a test, and touches no existing scenario.
+
+**Deferred.** GEO-18 cargo in transit and pay-on-delivery (the frozen-in-transit leg), FIN-09 /
+FIN-10 mechanisms (liquidity-filter valuation, credit, defaults), GEO-12 planetless economics,
+GEO-13/GEO-14 claims, GEO-16 outpost vulnerability.

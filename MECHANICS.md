@@ -291,6 +291,43 @@ depositYield = max(floorYield, initialYield - floor(cumulative / decayStepUnits)
   exercises the slice. After 1000 ticks (seed 42): cumulative 2516, yield at the floor 2, final
   prices `core` 2000 vs `fringe` 500, extractor balance 2,000,000 cents.
 
+## Frontier boom/bust (GEO-15)
+
+The boom/bust cycle is **emergent, not a separate mechanism**: no engine code exists for it and
+none was added. It is the composition of mechanics already on main — the price formula
+(`## Markets`, MKT-02), deposits (`## Deposits and extraction (GEO-11)`), storage limits
+(`hasRoom` idles the module) and bot policies (`buyUpTo` / `sellAbove` + `reserve`).
+
+- **Rush.** Several enterprises share one deposit allowance: one `Deposit` per (island, good) is
+  consumed by the enterprises of that island in ascending enterprise-id order, so the first
+  modules take the allowance and the later ones see what is left. A rich `initialYield` pays for
+  the rush of several producers into the same site.
+- **Oversupply.** Demand is bounded by the buyer policy: a `buyUpTo` limit saturates (the buyer
+  stops posting buy orders once its stock reaches the limit) or the money runs out
+  (`maxByMoney = 0` posts no order). Supply keeps coming while production has room.
+- **Collapse.** With `demand < supply` the ordinary price formula moves the price down
+  ~`adjustRateBp` per tick, always inside `[floor, cap]` (clamped in `stepMarket`). "Collapse"
+  therefore means a fall **to the floor**, spread over many ticks — never an overshoot below
+  `floor` and never an unbounded crash.
+- **Stranded capital** (the pre-transit observable). Unsold stock standing in full warehouses,
+  production idling on `hasRoom`, deposit `cumulative` stalled because an idle module commits no
+  allowance, and plateaued extractor balances because no further trade happens. Working capital
+  frozen *in transit* is not observable today — there is no cargo/transit state on main; that leg
+  is deferred to GEO-18.
+- **FIN-10 is outcome-level only.** "Assets exist, buyers and money do not" is what the bust
+  produces with the current engine; no liquidity filter, credit or default mechanism exists or
+  was added.
+- The scenario `data/scenarios/stage2-boom.json` — one island `fringe` (kind `frontier`), no
+  routes, one good `ore` (base 1000, `adjustRateBp` 200, floor 500, cap 2000), three extractors
+  `fringe:extractor-1/2/3` (10 ore/tick each, storage 300, policy `sellAbove 0` / `reserve 0`),
+  one buyer `fringe:buyer` (storage 3000, policy `buyUpTo 2000`), deposit `fringe`/`ore` with
+  `initialYield` 30 / `floorYield` 3 / `decayStepUnits` 50 — exercises the slice;
+  `tests/boom-liveness.test.ts` fixes the bars. After 1000 ticks (seed 42): peak price 2000 (cap),
+  final price 500 (floor), 900 ore stranded (3 × 300), deposit cumulative stalled at 2900 with
+  yield at the floor 3, extractor balances 1,142,803 / 1,136,803 / 1,128,803 cents (identical at
+  t = 500 and t = 1000), buyer stock 2000. Pinned hashes: seed 42 → `6a6dab5c`,
+  seed 43 → `209307ea`.
+
 ## Contracts
 
 Source: `src/core/contracts.ts`.

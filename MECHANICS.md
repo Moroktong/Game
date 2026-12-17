@@ -88,8 +88,9 @@ bots: stepBots(world)   — registry system #1, inside the tick
   -> world: step(world)
   -> enterprises: for each enterprise in ascending id: stepEnterprise(enterprise, sources of that enterprise)
   -> contracts: stepContracts(world.contracts, enterprisesById, world.ledger, world.tick)
-  -> market: stepMarket(world.market, world.enterprises, world.ledger, world.tick)
+  -> market: stepMarkets(world) — for each island in ascending id: stepMarket(market, enterprises of that island, world.ledger, world.tick)
   -> sinks: stepSinks(world)
+  -> ships: stepShips(world)   — only when the scenario has a freight section (appended after the six defaults)
 ```
 
 - Bots are registry system #1 **inside** `stepStage2`: every runner (CLI, bench, tests) performs a
@@ -399,6 +400,53 @@ Source: `src/core/contracts.ts`.
   `stepContracts`. Contracts are added only by the `createContract` action.
 - No fines, no manual cancellation. `stepContracts` iterates in `(from, to, good)` order.
 
+## Freight (GEO-18)
+
+Sources: `src/core/freight.ts`, `src/core/enterprise.ts` (`ShipModule`), `src/core/market.ts`
+(`weightPerUnit` / `volumePerUnit`), `src/core/stage2.ts` (freight section, canonical keys).
+
+- A ship is an ordinary enterprise whose modules include a `ShipModule`
+  (`{kind: 'ship', id, capacityWeight, capacityVolume}`, both integers `>= 1`). There is no new
+  top-level entity: `Enterprise.island` stays the HOME island (GEO-04 untouched) and the actual
+  position lives in the transient `world.shipPositions` (`shipId -> islandId`), initialized to the
+  home island and changed only by a delivery.
+- Goods carry optional integer `weightPerUnit` / `volumePerUnit` (default `1`); a ship loads at most
+  `floor(capacityWeight / weightPerUnit)` and `floor(capacityVolume / volumePerUnit)` units of a
+  good.
+- A freight contract is the cargo-in-transit record (CONCEPT §14): at departure the quantity leaves
+  the supplier's stock and exists ONLY inside the contract; at arrival it enters the receiver's
+  stock. A ship never holds cargo in its own stock (carrier model).
+- `FreightContract = {id, ship, from, to, good, quantity, pricePerUnit, feePerUnit, departTick,
+  arrivalTick, state}` with `state` in `scheduled | in_transit | delivered | failed`. Seeded ids are
+  explicit and must not start with `auto-`; AI ids are `auto-${tick}-${shipId}`.
+- Pay on arrival (owner Q36/G-C1): at the arrival tick the receiver pays `quantity × pricePerUnit`
+  to the supplier and `quantity × feePerUnit` to the ship, both with the existing reason
+  `contract_pay`. No prepayment, no escrow, no money at departure, no new posting reason.
+- Tick order of the `ships` system: (a) departures, (b) arrivals, (c) AI creation. Departures
+  iterate `world.freight` in array order: a `scheduled` contract with `departTick <= tick` departs at
+  the first such tick; if the supplier lacks the stock the contract becomes `failed` permanently
+  (no goods move, no postings). Arrivals iterate in array order: an `in_transit` contract with
+  `arrivalTick <= tick` delivers only when the receiver has room for the whole quantity AND its
+  balance covers `quantity × (pricePerUnit + feePerUnit)`; otherwise it waits one tick and retries
+  (no timeout in this slice — documented limitation). A zero fee posts nothing.
+- Ship AI = the standing framework order «make profit»: every idle ship (no `scheduled` or
+  `in_transit` contract) deterministically picks the most profitable haul of the current tick.
+  Candidates are scanned in a fixed order — goods in declared config order, suppliers on the ship's
+  current island by `compareId`, receivers on other islands by `compareId`; a haul is profitable
+  when `receiverPrice >= supplierPrice + feePerUnit` with `feePerUnit = feePerUnitPerTick ×
+  islandDistance`; the quantity is `min(supplier stock, receiver room, weight bound, volume bound,
+  floor(receiverBalance / (supplierPrice + feePerUnit)))`; the strictly greatest fee wins (first in
+  scan order on ties). The goods leave the supplier immediately and the contract is born
+  `in_transit` with `departTick = tick`, `arrivalTick = tick + distance`.
+- No randomness: the system consumes no RNG, so the same seed gives the same `stateHash`.
+- Ships pay upkeep like any enterprise (sinks unchanged), never submit market orders (no policy) and
+  never produce (no production module).
+- Canonical state: two conditional keys after `ownership` — `freight` (contract tuples `[id, ship,
+  from, to, good, quantity, pricePerUnit, feePerUnit, departTick, arrivalTick, state]` in array
+  order) and `shipPositions` (`[shipId, island]` sorted by ship id). Both are present iff the
+  scenario has a `freight` section, even when the contract array is empty; scenarios without the
+  section hash byte-identically to before.
+
 ## Ownership register
 
 Source: `src/core/ownership.ts`.
@@ -556,6 +604,17 @@ of companies with unique declared enterprise ids, `windowTicks` and `intervalTic
 `[floor, cap]`; any violation throws `stage2: сценарий "…" shareMarket…`. Omitted `shareMarket`
 means no `shares` system in the world registry.
 
+A stage2 scenario MAY also define a top-level `freight` object `{feePerUnitPerTick, contracts?}`
+(`FreightConfig`). At world creation `feePerUnitPerTick` must be an integer `>= 0` and the section
+requires an `islands` section with routes; per seeded contract `{id, ship, from, to, good, quantity,
+pricePerUnit, feePerUnit, departTick}` the id must be unique and must not start with `auto-`,
+`ship`/`from`/`to` must be declared enterprises, the ship must have a `ShipModule`,
+`from.island !== to.island`, the ship's home island must equal `from.island`, the good must be
+declared, `quantity >= 1`, `pricePerUnit >= 1`, `feePerUnit >= 0`, `departTick >= 0`,
+`islandDistance(from.island, to.island)` must exist and a ship may carry at most one seeded
+contract; any violation throws `freight: сценарий "…" …`. Omitted `freight` means no `ships` system
+in the world registry and no `freight` / `shipPositions` canonical keys.
+
 ## Metrics
 
 **§Metrics.** `src/core/metrics.ts` holds pure observation helpers over world state:
@@ -618,6 +677,11 @@ system is opt-in and transient (`world.systems` never enters `stage2CanonicalSta
 canonical key was added. The new scenario `stage2-shares` pins its own hash in its own test
 (`tests/shares-liveness.test.ts`, seed 42, 1000 ticks) separately.
 
+Spec `geo-freight` (GEO-18 freight) also leaves all six hashes **unchanged**: the `ships` system is
+opt-in and transient, and the two new canonical keys (`freight`, `shipPositions`) appear only for
+scenarios with a `freight` section. The new scenario `stage2-freight` pins its own hash in
+`tests/freight.test.ts` (seed 42, 300 ticks, `fdf5b79d`) separately.
+
 ## Invariants
 
 - The sum of all balances, including `mint`, is `0` (`totalMoney(ledger) === 0`); `checkInvariant`
@@ -636,6 +700,10 @@ canonical key was added. The new scenario `stage2-shares` pins its own hash in i
   (`trade_buy` is excluded from `operatingProfit`, so trading cannot move its own price input);
   every share transfer goes through `executeShareDeal` (money and shares together or not at all);
   and share deals conserve bp — `totalHeldBp` is unchanged by trading on every tick.
+- Freight invariants: cargo in transit exists only inside its contract record (it leaves the
+  supplier at departure and enters the receiver at arrival, never a ship's own stock), money for
+  goods and freight is posted only on arrival (`contract_pay`), and a ship's position changes only
+  by a delivery.
 - `src/core` is pure: no DOM, `Date.now`, `new Date`, `Math.random`, timers, `process`, `fetch`,
   `node:fs`, and no import of `src/prototype` (`tests/purity.test.ts`).
 

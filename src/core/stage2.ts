@@ -78,6 +78,12 @@ import {
 } from './ownership';
 import { createShareMarketSystem, type ShareMarketConfig } from './shares';
 import { createDeposit, type Deposit, type DepositConfig } from './deposits';
+import {
+  shipsSystem,
+  validateFreight,
+  type FreightConfig,
+  type FreightContract,
+} from './freight';
 
 /** Начальный счёт сценария: открывается эмиссией из mint. */
 export interface Stage2AccountConfig {
@@ -158,6 +164,12 @@ export interface Stage2Scenario extends CoreScenario {
    * компании. Не задано — системы «shares» в реестре мира нет и шаг не меняется.
    */
   readonly shareMarket?: ShareMarketConfig;
+  /**
+   * Грузоперевозки (spec geo-freight): ставка фрахта за тик пути и засеянные
+   * контракты доставки. Не задано — реестра доставки нет, системы «ships» в
+   * реестре мира нет и шаг идёт байт в байт как раньше.
+   */
+  readonly freight?: FreightConfig;
 }
 
 /**
@@ -201,6 +213,23 @@ export interface Stage2World extends BotWorld {
    * Временное поле: в каноническое состояние (stage2CanonicalState) не входит.
    */
   systems?: readonly MechanicsSystem[];
+  /**
+   * Контракты доставки (spec geo-freight) в порядке объявления; не задано —
+   * секции freight в сценарии нет. В каноническое состояние входит условным
+   * ключом `freight` только при наличии секции (даже если массив пуст).
+   */
+  readonly freight?: FreightContract[];
+  /**
+   * Позиции кораблей: id предприятия-корабля → id острова, где он сейчас.
+   * Заполняется при создании мира домашними островами кораблей и меняется
+   * только прибытием доставки. Не задано — секции freight в сценарии нет.
+   */
+  readonly shipPositions?: Map<string, string>;
+  /**
+   * Секция freight сценария как есть: ставка фрахта нужна системе «ships».
+   * Временное поле: в каноническое состояние (stage2CanonicalState) не входит.
+   */
+  readonly freightConfig?: FreightConfig;
 }
 
 /** Проверяет, что целое число положительное (для количества, цены, периода). */
@@ -519,6 +548,24 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
     ? createShareMarketSystem(scenario.shareMarket)
     : undefined;
 
+  // Грузоперевозки необязательны (spec geo-freight): без секции freight
+  // реестра доставки нет, системы «ships» в реестре мира нет и шаг идёт байт
+  // в байт как раньше. С секцией — контракты доставки, позиции кораблей
+  // (домашний остров каждого предприятия с модулем ship) и система «ships»
+  // в конце реестра.
+  const freight =
+    scenario.freight === undefined
+      ? undefined
+      : validateFreight(scenario.id, scenario.freight, enterprises, goodIds, geography);
+  const shipPositions = freight === undefined ? undefined : createShipPositions(enterprises);
+
+  let systems: readonly MechanicsSystem[] = shareSystem
+    ? [...DEFAULT_SYSTEMS, shareSystem]
+    : DEFAULT_SYSTEMS;
+  if (freight !== undefined) {
+    systems = [...systems, shipsSystem];
+  }
+
   return {
     ...world,
     markets,
@@ -532,8 +579,25 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
     deposits,
     powerConsumedThisTick: {},
     flags,
-    systems: shareSystem ? [...DEFAULT_SYSTEMS, shareSystem] : DEFAULT_SYSTEMS,
+    freight,
+    shipPositions,
+    freightConfig: scenario.freight,
+    systems,
   };
+}
+
+/**
+ * Позиции кораблей на старте: каждое предприятие с модулем ship стоит на своём
+ * домашнем острове (Enterprise.island не меняется никогда — GEO-04).
+ */
+function createShipPositions(enterprises: readonly Enterprise[]): Map<string, string> {
+  const positions = new Map<string, string>();
+  for (const enterprise of enterprises) {
+    if (enterprise.modules.some((module) => module.kind === 'ship')) {
+      positions.set(enterprise.id, enterprise.island);
+    }
+  }
+  return positions;
 }
 
 /**
@@ -780,7 +844,9 @@ function compareOrder(left: Order, right: Order): number {
  * Канонический вид динамического состояния этапа 2: тик, seed, rng, балансы,
  * проводки, цены, склады предприятий, заявки и контракты. Условные ключи идут
  * после contracts и только когда не пусты: сначала реестр месторождений
- * `deposits` (spec geo-frontier), затем реестр долей `ownership`. Сценарий,
+ * `deposits` (spec geo-frontier), затем реестр долей `ownership`. После них —
+ * условные ключи грузоперевозок (spec geo-freight): `freight` и `shipPositions`,
+ * оба есть ровно тогда, когда в сценарии есть секция freight. Сценарий,
  * источники энергии и география — неизменяемый вход, в хеш не входят.
  *
  * Форма цен и заявок зависит от мира: без островов — `[good, price]` и
@@ -887,6 +953,30 @@ export function stage2CanonicalState(world: Stage2World): string {
   // у сценариев без долей ключа нет вовсе и хеши не меняются.
   if (hasHoldings(world.ownership)) {
     canonical.ownership = ownershipCanonical(world.ownership);
+  }
+
+  // Грузоперевозки (spec geo-freight) входят в каноническое состояние только
+  // при наличии секции freight: у сценариев без неё ключей нет вовсе и хеши не
+  // меняются. Ключи идут после ownership в постоянном порядке: сначала реестр
+  // контрактов доставки в порядке массива, затем позиции кораблей по id.
+  if (world.freight !== undefined) {
+    canonical.freight = world.freight.map((contract) => [
+      contract.id,
+      contract.ship,
+      contract.from,
+      contract.to,
+      contract.good,
+      contract.quantity,
+      contract.pricePerUnit,
+      contract.feePerUnit,
+      contract.departTick,
+      contract.arrivalTick,
+      contract.state,
+    ]);
+    const positions = [...(world.shipPositions ?? new Map<string, string>()).entries()].sort(
+      ([a], [b]) => compareId(a, b),
+    );
+    canonical.shipPositions = positions.map(([ship, island]) => [ship, island]);
   }
 
   return JSON.stringify(canonical);

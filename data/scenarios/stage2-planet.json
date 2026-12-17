@@ -1,0 +1,58 @@
+{
+  "id": "stage2-planet",
+  "name": "Этап 2: планета — эмиссия за руду и сжигание за еду",
+  "startEpochDay": 83966,
+  "hoursPerDay": 24,
+  "goods": [
+    { "id": "ore", "basePrice": 1000, "adjustRateBp": 2000, "floor": 500, "cap": 2000 },
+    { "id": "food", "basePrice": 500, "adjustRateBp": 1000, "floor": 250, "cap": 1000 }
+  ],
+  "accounts": [
+    { "id": "acc-miner", "name": "Счёт шахты-01", "kind": "player", "balance": 100000 },
+    { "id": "acc-buyer", "name": "Счёт колонии-01", "kind": "player", "balance": 100000 },
+    { "id": "acc-treasury", "name": "Казна", "kind": "treasury", "balance": 0 }
+  ],
+  "enterprises": [
+    {
+      "id": "miner-01",
+      "accountId": "acc-miner",
+      "stock": { "ore": 40 },
+      "sources": [ { "kind": "solar", "id": "sol-miner-01", "power": 2 } ],
+      "modules": [
+        { "kind": "production", "id": "miner-01-prod", "inputs": { "food": 1 }, "outputs": { "ore": 10 }, "powerPerTick": 1 },
+        { "kind": "storage", "id": "miner-01-store", "limits": { "ore": 200, "food": 8 } }
+      ],
+      "policy": {
+        "goods": [
+          { "good": "food", "buyUpTo": 5 },
+          { "good": "ore", "sellAbove": 0 }
+        ]
+      }
+    },
+    {
+      "id": "buyer-01",
+      "accountId": "acc-buyer",
+      "stock": {},
+      "modules": [
+        { "kind": "storage", "id": "buyer-01-store", "limits": { "food": 200 } }
+      ],
+      "policy": {
+        "goods": [
+          { "good": "food", "buyUpTo": 300 }
+        ]
+      }
+    }
+  ],
+  "sinks": {
+    "taxRateBp": 0,
+    "upkeepPerTick": 2,
+    "energyPricePerUnit": 0
+  },
+  "planet": {
+    "premiumBp": 2000,
+    "goods": [
+      { "id": "ore", "bidStart": 700, "risePerUnit": 1 },
+      { "id": "food", "bidStart": 100, "risePerUnit": 0 }
+    ]
+  }
+}

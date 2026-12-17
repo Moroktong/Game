@@ -30,6 +30,11 @@
  * технологию нельзя (решение владельца 17.12 00:22). Реестр владельцев и
  * счётчики покупок входят в каноническое состояние (сборка — в stage2.ts, D8).
  *
+ * Лицензии (spec licences, D2/D7): у каждой технологии есть необязательная
+ * ёмкость — слоты предприятий, активные лицензии и счётчик их id. Сами
+ * переходы лицензий, гарды и канонические ключи живут в src/core/licence.ts;
+ * здесь только поля состояния и сборка строки канонического вида.
+ *
  * Случайности и часов здесь нет: всё выводится из состояния мира, поэтому
  * одинаковый seed и одинаковые действия дают одинаковый stateHash. Про
  * производство и способности предприятий модуль не знает: в этом срезе эффекта
@@ -38,6 +43,7 @@
 import { compareId } from './energy';
 import type { ActionResult, TechBuyAction } from './action';
 import type { Enterprise } from './enterprise';
+import { licenceCanonical, type LicenceRecord } from './licence';
 import { balance, MINT_ACCOUNT_ID, post, type Ledger } from './ledger';
 import { planetReceived, type Planet } from './planet';
 
@@ -51,6 +57,12 @@ export interface TechConfig {
   readonly priceFloor: number;
   /** Порог открытия планетой, целое ≥ 1; строго растёт по массиву. */
   readonly openAtReceived: number;
+  /**
+   * Цена одного слота ёмкости, целое ≥ 1 (spec licences, D1). Не задано —
+   * ёмкость и лицензии по технологии ВЫКЛЮЧЕНЫ (`licence.capacity_disabled`),
+   * и поведение прежних сценариев не меняется байт в байт.
+   */
+  readonly slotPrice?: number;
 }
 
 /**
@@ -65,6 +77,18 @@ export interface TechsState {
   readonly purchases: Map<string, number>;
   /** id технологии → id предприятий-владельцев. */
   readonly owners: Map<string, Set<string>>;
+  /**
+   * id технологии → (id предприятия → купленные слоты ёмкости), только > 0
+   * (spec licences, D2). Слоты покупаются за сжигание (licence.ts).
+   */
+  readonly slots: Map<string, Map<string, number>>;
+  /** id технологии → активные лицензии в порядке выдачи (spec licences, D2). */
+  readonly licences: Map<string, LicenceRecord[]>;
+  /**
+   * id технологии → следующий id лицензии: 0 (нет записи) — лицензий ещё не
+   * выдавали, первый id = 1 (spec licences, D2/D7).
+   */
+  readonly nextLicenceId: Map<string, number>;
 }
 
 /**
@@ -149,6 +173,14 @@ export function parseTechs(scenarioId: string, configs: readonly TechConfig[]): 
         `stage2: сценарий "${scenarioId}": у технологии "${id}" basePrice должен быть ≥ 1, а priceFloor — от 1 до basePrice`,
       );
     }
+    // Лицензии (spec licences, D1): slotPrice необязателен, но если задан —
+    // целое ≥ 1; иначе ёмкость по технологии выключена.
+    const slotPrice = config.slotPrice;
+    if (slotPrice !== undefined && (!Number.isInteger(slotPrice) || slotPrice < 1)) {
+      throw new Error(
+        `stage2: сценарий "${scenarioId}": у технологии "${id}" slotPrice должен быть ≥ 1`,
+      );
+    }
     if (!Number.isInteger(openAtReceived) || openAtReceived < 1) {
       throw new Error(
         `stage2: сценарий "${scenarioId}": у технологии "${id}" openAtReceived должно быть целым ≥ 1`,
@@ -161,10 +193,23 @@ export function parseTechs(scenarioId: string, configs: readonly TechConfig[]): 
       );
     }
 
-    techs.push({ id, basePrice, priceFloor, openAtReceived });
+    techs.push({
+      id,
+      basePrice,
+      priceFloor,
+      openAtReceived,
+      ...(slotPrice === undefined ? {} : { slotPrice }),
+    });
   }
 
-  return { techs, purchases: new Map<string, number>(), owners: new Map<string, Set<string>>() };
+  return {
+    techs,
+    purchases: new Map<string, number>(),
+    owners: new Map<string, Set<string>>(),
+    slots: new Map<string, Map<string, number>>(),
+    licences: new Map<string, LicenceRecord[]>(),
+    nextLicenceId: new Map<string, number>(),
+  };
 }
 
 /**
@@ -262,17 +307,32 @@ export function buyTech(world: TechWorld, ledger: Ledger, action: TechBuyAction)
 }
 
 /**
- * Канонический вид реестра технологий (D8): тройки [techId, n, owners] по
- * возрастанию id технологии, владельцы — по возрастанию id. Конфигурация
- * (basePrice, priceFloor, openAtReceived) и статус тиров в хеш не входят: они
- * выводятся из планеты и лестницы сценария.
+ * Строка канонического вида технологии: тройка [techId, n, owners] плюс, при
+ * наличии лицензионного состояния (spec licences, D7), четвёртый элемент —
+ * объект с условными ключами slots, licences, nextLicenceId в фиксированном
+ * порядке. Нет ни одного ключа — строка остаётся тройкой, поэтому пины
+ * сценариев без лицензий (stage2-techs) не меняются байт в байт.
  */
-export function techsCanonical(state: TechsState): [string, number, string[]][] {
-  const rows: [string, number, string[]][] = [];
+export type TechCanonicalRow =
+  | [string, number, string[]]
+  | [string, number, string[], Record<string, unknown>];
+
+/**
+ * Канонический вид реестра технологий (D8): тройки [techId, n, owners] по
+ * возрастанию id технологии, владельцы — по возрастанию id, плюс условные
+ * ключи лицензий (spec licences, D7). Конфигурация (basePrice, priceFloor,
+ * openAtReceived, slotPrice) и статус тиров в хеш не входят: они выводятся из
+ * планеты и лестницы сценария.
+ */
+export function techsCanonical(state: TechsState): TechCanonicalRow[] {
+  const rows: TechCanonicalRow[] = [];
   const ids = state.techs.map((tech) => tech.id).sort(compareId);
   for (const id of ids) {
     const owners = [...(state.owners.get(id) ?? new Set<string>())].sort(compareId);
-    rows.push([id, state.purchases.get(id) ?? 0, owners]);
+    const purchases = state.purchases.get(id) ?? 0;
+    const extras = licenceCanonical(state, id);
+    if (extras === null) rows.push([id, purchases, owners]);
+    else rows.push([id, purchases, owners, extras]);
   }
   return rows;
 }

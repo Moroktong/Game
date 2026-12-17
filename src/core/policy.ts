@@ -9,6 +9,7 @@ import { compareId } from './energy';
 import { balance } from './ledger';
 import { stockOf, storageLimit, type Enterprise } from './enterprise';
 import { planetAsk, planetBid } from './planet';
+import { checkCapacityBuy, checkLicenceSell, slotCount } from './licence';
 import { isTechBuyable, techPrice } from './tech';
 import {
   applyAction,
@@ -16,6 +17,8 @@ import {
   type PlanetBuyAction,
   type PlanetSellAction,
   type TechBuyAction,
+  type TechCapacityBuyAction,
+  type TechLicenceSellAction,
   type ActionWorld,
 } from './action';
 import type { OrderSide } from './market';
@@ -38,6 +41,38 @@ export interface BotTechBuyPolicy {
   readonly fractionBp: number;
 }
 
+/** Покупка слотов ёмкости (spec licences, D6). */
+export interface BotCapacityBuyPolicy {
+  /** id технологии. */
+  readonly tech: string;
+  /**
+   * Желаемая ёмкость предприятия по технологии: слоты покупаются, пока их
+   * меньше этого числа (одно действие на недостачу).
+   */
+  readonly slots: number;
+}
+
+/** Продажа лицензии (spec licences, D6). */
+export interface BotLicenceSellPolicy {
+  /** id технологии. */
+  readonly tech: string;
+  /** Цена лицензии, целое ≥ 1 (бесплатной выдачи нет). */
+  readonly price: number;
+  /** id предприятия-покупателя. */
+  readonly buyer: string;
+}
+
+/**
+ * Хук лицензий (spec licences, D6): ёмкость и продажи лицензий. Правила
+ * отзыва в политике нет — отзыв проверяется прямым действием.
+ */
+export interface BotLicencePolicy {
+  /** Покупки ёмкости; первая по массиву, проходящая гарды. */
+  readonly capacityBuys: readonly BotCapacityBuyPolicy[];
+  /** Продажи лицензий; первая по массиву, проходящая гарды D4. */
+  readonly licenceSells: readonly BotLicenceSellPolicy[];
+}
+
 /** Политика одного предприятия: набор правил по товарам. */
 export interface BotPolicy {
   /** Правила по товарам; порядок не важен, decideBotActions сортирует по id. */
@@ -48,6 +83,12 @@ export interface BotPolicy {
    * технологии за тик в пределах бюджета trunc(баланс × fractionBp / 10000).
    */
   readonly techBuy?: BotTechBuyPolicy;
+  /**
+   * Лицензии (spec licences, D6): не задано — хук выключен и поведение бота
+   * байт в байт прежнее. Задано — не более одной покупки ёмкости и одной
+   * продажи лицензии за тик, после хука techBuy.
+   */
+  readonly licence?: BotLicencePolicy;
 }
 
 /** Мир с политиками ботов. Расширяет ActionWorld для доступа к applyAction. */
@@ -72,6 +113,8 @@ export type BotDecision = (
   | PlanetSellAction
   | PlanetBuyAction
   | TechBuyAction
+  | TechCapacityBuyAction
+  | TechLicenceSellAction
 ) &
   Readonly<{ good?: string; side?: OrderSide; quantity?: number }>;
 
@@ -90,6 +133,7 @@ export function validatePolicy(
   owner: string,
   policy: BotPolicy,
   goodIds: ReadonlySet<string>,
+  techIds?: ReadonlySet<string>,
 ): void {
   const seenGoods = new Set<string>();
 
@@ -153,6 +197,33 @@ export function validatePolicy(
     const v = policy.techBuy.fractionBp;
     if (!Number.isInteger(v) || v < 1 || v > 10000) {
       throw new Error(`policy: предприятие "${owner}" — techBuy.fractionBp должно быть целым от 1 до 10000, получено ${v}`);
+    }
+  }
+
+  // Хук лицензий (spec licences, D6): ёмкость и продажи лицензий. Список id
+  // технологий необязателен: без него проверяется только форма записи.
+  if (policy.licence !== undefined) {
+    for (const entry of policy.licence.capacityBuys) {
+      if (techIds !== undefined && !techIds.has(entry.tech)) {
+        throw new Error(`policy: предприятие "${owner}" — capacityBuys ссылается на неизвестную технологию "${entry.tech}"`);
+      }
+      if (!Number.isInteger(entry.slots) || entry.slots < 1) {
+        throw new Error(`policy: предприятие "${owner}", технология "${entry.tech}" — capacityBuys.slots должно быть целым ≥ 1, получено ${entry.slots}`);
+      }
+    }
+    for (const entry of policy.licence.licenceSells) {
+      if (techIds !== undefined && !techIds.has(entry.tech)) {
+        throw new Error(`policy: предприятие "${owner}" — licenceSells ссылается на неизвестную технологию "${entry.tech}"`);
+      }
+      if (!Number.isInteger(entry.price) || entry.price < 1) {
+        throw new Error(`policy: предприятие "${owner}", технология "${entry.tech}" — licenceSells.price должно быть целым ≥ 1 (бесплатной выдачи нет), получено ${entry.price}`);
+      }
+      if (typeof entry.buyer !== 'string' || entry.buyer === '') {
+        throw new Error(`policy: предприятие "${owner}", технология "${entry.tech}" — licenceSells.buyer должно быть непустой строкой`);
+      }
+      if (entry.buyer === owner) {
+        throw new Error(`policy: предприятие "${owner}", технология "${entry.tech}" — licenceSells.buyer совпадает с продавцом`);
+      }
     }
   }
 }
@@ -301,6 +372,42 @@ export function decideBotActions(
       if (techs.owners.get(tech.id)?.has(enterprise.id) === true) continue;
       if (techPrice(world, tech.id) > budget) continue;
       actions.push({ type: 'tech_buy', enterprise: enterprise.id, tech: tech.id });
+      break;
+    }
+  }
+
+  // Лицензии (spec licences, D6): хук licence. Только если поле задано в
+  // политике и в мире есть реестр технологий; иначе — ни одного действия и
+  // поведение байт в байт прежнее. Не более одной покупки ёмкости и одной
+  // продажи лицензии за тик. Гарды действий проверяются чистыми функциями
+  // licence.ts: в мир не уходит действие, которое было бы отклонено. Запись
+  // capacityBuys — желаемая ёмкость: покупается недостача (slots − куплено).
+  // Баланс и remainingMoney хук не меняет.
+  const licence = policy.licence;
+  if (licence !== undefined && techs !== undefined) {
+    for (const entry of licence.capacityBuys) {
+      const missing = entry.slots - slotCount(techs, entry.tech, enterprise.id);
+      if (missing < 1) continue;
+      const action: TechCapacityBuyAction = {
+        type: 'tech_capacity_buy',
+        enterprise: enterprise.id,
+        tech: entry.tech,
+        slots: missing,
+      };
+      if (checkCapacityBuy(world, action) !== null) continue;
+      actions.push(action);
+      break;
+    }
+    for (const entry of licence.licenceSells) {
+      const action: TechLicenceSellAction = {
+        type: 'tech_licence_sell',
+        seller: enterprise.id,
+        buyer: entry.buyer,
+        tech: entry.tech,
+        price: entry.price,
+      };
+      if (checkLicenceSell(world, action) !== null) continue;
+      actions.push(action);
       break;
     }
   }

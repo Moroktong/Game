@@ -1,0 +1,87 @@
+{
+  "id": "stage2-licences",
+  "name": "Этап 2: лицензии на технологии — ёмкость за сжигание, продажи и каскадный отзыв",
+  "startEpochDay": 83966,
+  "hoursPerDay": 24,
+  "goods": [
+    { "id": "ore", "basePrice": 1000, "adjustRateBp": 2000, "floor": 500, "cap": 2000 },
+    { "id": "food", "basePrice": 500, "adjustRateBp": 1000, "floor": 250, "cap": 1000 }
+  ],
+  "accounts": [
+    { "id": "acc-miner", "name": "Счёт шахты-01", "kind": "player", "balance": 100000 },
+    { "id": "acc-buyer1", "name": "Счёт колонии-01", "kind": "player", "balance": 300000 },
+    { "id": "acc-buyer2", "name": "Счёт колонии-02", "kind": "player", "balance": 300000 },
+    { "id": "acc-buyer3", "name": "Счёт колонии-03", "kind": "player", "balance": 300000 },
+    { "id": "acc-treasury", "name": "Казна", "kind": "treasury", "balance": 0 }
+  ],
+  "enterprises": [
+    {
+      "id": "buyer1",
+      "accountId": "acc-buyer1",
+      "stock": {},
+      "policy": {
+        "goods": [],
+        "techBuy": { "fractionBp": 5000 },
+        "licence": {
+          "capacityBuys": [{ "tech": "smelting", "slots": 1 }],
+          "licenceSells": [{ "tech": "smelting", "price": 20000, "buyer": "buyer2" }]
+        }
+      }
+    },
+    {
+      "id": "buyer2",
+      "accountId": "acc-buyer2",
+      "stock": {},
+      "policy": {
+        "goods": [],
+        "licence": {
+          "capacityBuys": [{ "tech": "smelting", "slots": 1 }],
+          "licenceSells": [{ "tech": "smelting", "price": 12000, "buyer": "buyer3" }]
+        }
+      }
+    },
+    {
+      "id": "buyer3",
+      "accountId": "acc-buyer3",
+      "stock": {}
+    },
+    {
+      "id": "miner",
+      "accountId": "acc-miner",
+      "stock": { "ore": 5000 },
+      "policy": {
+        "goods": [
+          { "good": "ore", "sellAbove": 0 }
+        ]
+      }
+    }
+  ],
+  "sinks": {
+    "taxRateBp": 0,
+    "upkeepPerTick": 0,
+    "energyPricePerUnit": 0
+  },
+  "planet": {
+    "premiumBp": 2000,
+    "goods": [
+      { "id": "ore", "bidStart": 700, "risePerUnit": 1 },
+      { "id": "food", "bidStart": 100, "risePerUnit": 0 }
+    ]
+  },
+  "techs": [
+    {
+      "id": "smelting",
+      "basePrice": 50000,
+      "priceFloor": 1000,
+      "openAtReceived": 1000,
+      "slotPrice": 5000
+    },
+    {
+      "id": "refining",
+      "basePrice": 200000,
+      "priceFloor": 2000,
+      "openAtReceived": 3000,
+      "slotPrice": 10000
+    }
+  ]
+}

@@ -1202,3 +1202,112 @@ owner input pending); licences (TEC-06/08/09 — sellable, revocable; separate s
 price drift superseded by Q25 (licences affect capacity, not price); infinite technologies
 (engine agnostic, any number of tiers in scenario data; owner confirm #5 pending); dedicated
 `tech_pay` reason (owner-merge); technology UI/CLI presentation.
+
+## ADR 38: licences — capacity slots (burn), paid issuance, resale chain, revocation cascade (TEC-06/08/09)
+
+**Context.** Canon TEC-06 (a licence is a tradable asset, sellable to others, the price to
+subsidiaries may be lower but need not, there is NO free grant), TEC-08 (a technology has
+capacity that grows from spending credits; the greater it is, the more can be applied inside the
+company and handed out to others — this prevents one owner from giving the technology to
+everybody), TEC-09 (resale is allowed; each link is bounded by its own capacity). Owner rulings:
+2026-12-17 00:22 (licences are sellable and revocable; the technology itself can only be bought
+from the planet and can NEVER be sold — ownership transfer is forbidden, now and later), Q22
+(capacity slot purchases BURN: «вливания сгорают», the same sink class as TEC-05), Q4 (resale is
+bounded by the capacity register — a slot is re-registered to the new holder, never duplicated),
+Q25 (licences affect CAPACITY, not the tech price curve — TEC-07 price drift is superseded),
+C6 (a licence is not defined via holding/group membership; "price to subsidiaries may be lower"
+is just the seller's price freedom, any price ≥ 1). Architect conventions for this spec: capacity
+is per (enterprise, tech); one slot bounds one ACTIVE licence issued by that enterprise; the
+issuance right is owning the tech OR holding ≥ 1 active licence of it; revocation is free and
+cascades over the licence tree.
+
+**Decisions D1–D12.**
+
+- D1 Scenario: each `techs` entry gets an optional `slotPrice` (integer `>= 1`); absent →
+  capacity/licences are DISABLED for that tech (`licence.capacity_disabled`) and every existing
+  scenario stays byte-identical; present → enabled. Validation message (stage2 style, checked in
+  `parseTechs`): `stage2: сценарий "${scenario.id}": у технологии "${techId}" slotPrice должен
+  быть ≥ 1`.
+- D2 Per-tech runtime state extends the tech-ladder register: `slots` (`enterpriseId ->
+  integer > 0`), `licences` (active records, plus `nextLicenceId` — monotone per tech, first
+  id `= 1`, stored as the NEXT id so it is absent/`0` until the first licence is issued).
+- D3 A licence record is `{id, issuer, holder, parent}`; `parent` is `'own'` (the issuer owns the
+  tech) or the id of the active licence held as the issuance basis. Issuance right = owns the
+  tech OR holds ≥ 1 active licence of it. `usedSlots(E, T)` = number of active licences of `T`
+  with `issuer === E`.
+- D4 Three new actions in `applyAction`, guard names/error style as merged `TechBuy` (reason
+  codes prefixed `licence.`): `tech_capacity_buy {enterprise, tech, slots}` (`unknown_tech` →
+  `capacity_disabled` → `invalid_slots` → `insufficient_funds`, cost `slots × slotPrice`;
+  success: `post(ent → mint, cost, 'market_pay')` BURN, `slots[ent] += slots`);
+  `tech_licence_sell {seller, buyer, tech, price}` (`seller_no_right` → `no_free_grant` →
+  `self_deal` → `capacity_disabled` → `capacity_full` → `insufficient_funds`; success:
+  `post(buyer → seller, price, 'market_pay')` ordinary transfer, basis `'own'` or the smallest-id
+  active licence the seller holds, new record `{id: nextLicenceId++, issuer: seller, holder:
+  buyer, parent: basis}`); `tech_licence_revoke {enterprise, tech, licenceId}` (`unknown_licence`
+  → `not_issuer`; success: the licence and all its descendants over `parent` are removed, no
+  money movement). Registry check (`licence.no_techs`) and enterprise existence
+  (`licence.unknown_enterprise`) run first, exactly like the merged `buyTech`, which added
+  `tech.unknown_enterprise` before the guards listed in ADR 37 D5.
+- D5 Capacity invariant: for every tech `T` and enterprise `E`, `usedSlots(E, T) <= slots(E, T)`;
+  enforced at issuance, never violated by construction.
+- D6 Bot hook `BotPolicy.licence?: {capacityBuys: [{tech, slots}], licenceSells: [{tech, price,
+  buyer}]}`, validated in `validatePolicy` (unknown tech via an optional `techIds` argument
+  passed by stage2, `slots >= 1`, `price >= 1`, non-empty `buyer` different from the seller).
+  Hooks run AFTER the existing `techBuy` hook, at most ONE capacity buy and ONE licence sell per
+  bot per tick — the first entry in array order whose guards pass, checked by the same pure
+  functions the actions use, so a bot never emits an action that would be rejected. A
+  `capacityBuys` entry `{tech, slots: N}` is the DESIRED TOTAL capacity: the hook buys
+  `N − slots(E, T)` in one action. (Reading note: the literal "≤ 1 capacity buy per tick, first
+  affordable entry" would re-buy a slot every tick forever — buyer1 would burn 5000 credits per
+  tick and the §5/§6 expected burns `{50000, 5000, 5000}` and slots `{buyer1: 1, buyer2: 1}`
+  could never be reached; the target-capacity reading reproduces §5/§6 exactly.) Absent section
+  or absent `world.techs` → zero change for all existing scenarios. No bot rule for revocation.
+- D7 Canonical: a tech row stays the tech-ladder triple `[techId, n, ownersSorted]` and gains a
+  fourth element — an object with conditional keys in fixed order: `slots` (sorted
+  `[entId, count]` pairs, iff ≥ 1 enterprise with slots > 0), `licences` (sorted by id
+  `[id, issuer, holder, parent]`, iff ≥ 1 active licence), `nextLicenceId` (iff > 0). No
+  conditional key → the plain triple, so the `stage2-techs` pin stays BYTE-IDENTICAL (verified).
+  The conditional `techs` key still sits last, after `planet`.
+- D8 No RNG, no timers, no new system; all transitions go through the three actions; the planet
+  never issues or holds licences (it is not an enterprise, C2).
+- D9 Money conservation: capacity purchases follow the `planet_buy`/`tech_buy` burn class (mint
+  may go negative, `totalMoney() === 0` holds); licence payments are ordinary
+  enterprise-to-enterprise postings and never touch `mint`.
+- D10 Tech ownership is NEVER transferable: no action moves tech ownership; only the planet sells
+  technologies (tech-ladder).
+- D11 No island/market restriction on licence deals (same deferral as tech-ladder).
+- D12 Docs: `MECHANICS.md` `## Licences` (D3/D5 invariants, the three actions, burn class,
+  TEC-07 superseded note, deferrals) and this ADR.
+
+**Posting-reason stretch.** Capacity purchases and licence deals reuse `market_pay` (same
+deliberate stretch as `planet_buy`/`tech_buy`, ADR 36/37) because `POSTING_REASONS` is a closed
+list of 9 in the protected ledger and `data/rules/posting-reasons.json`; dedicated
+`capacity_pay` / `licence_pay` reasons are owner-merge follow-ups. Burns and licence deals are
+told apart by the counterparty: a burn lands on `mint`, a licence deal moves money between two
+enterprise accounts.
+
+**Calibration (`stage2-licences`, seed 42, 1000 ticks).** Capacity buys on tick 1 (buyer1 −5000,
+buyer2 −5000, both to `mint`), the miner sells its 5000 ore to the planet on tick 3
+(`received(ore) = 5000`, both tiers open), buyer1 buys `smelting` on tick 4 (−50000 burn, the
+buyer2 policy has no `techBuy`), and on tick 5 the chain runs: buyer2 pays buyer1 20000 (licence
+id 1, parent `'own'`), then buyer3 pays buyer2 12000 (licence id 2, parent 1). Capacity is full
+for both issuers afterwards, so the hooks stop. Burns `{50000, 5000, 5000}` (sum 60000), licence
+transfers `{20000, 12000}` (sum 32000). Final canonical `techs` =
+`[['refining', 0, []], ['smelting', 1, ['buyer1'], {slots: [['buyer1', 1], ['buyer2', 1]],
+licences: [[1, 'buyer1', 'buyer2', 'own'], [2, 'buyer2', 'buyer3', 1]], nextLicenceId: 3}]]`;
+balances buyer1 265000, buyer2 287000, buyer3 288000, `totalMoney() === 0`; zero rejected
+postings. Frozen hash: `6749a0b9` (`tests/licence.test.ts`).
+
+**Verification.** `npm run typecheck` clean; `npm test` 37 files / 507 tests green (15 of them in
+the new `tests/licence.test.ts`); `npm run verify` all 5 steps ok with `stateHash: e330a76c,
+7f18f2ed`. All six golden hashes (`e330a76c`, `7f18f2ed`, `9ac6efb1`, `5c308457`, `ba69e527`,
+`8c8787ad`) and every pre-existing pin (`8c8787ad` stage2-live, `9276d099` stage2-corp,
+`f5c4cebb` stage2-shares, `69d95c8f` / `859d40c1` islands/deadzone, frontier, boom, money,
+geo-freight pins, `81f9b6c8` stage2-planet, `6731213f` stage2-techs) stayed byte-identical.
+
+**Deferred.** Leasing with periodic payment as a contract kind (TEC-09 first half — needs a
+contract-kind extension, separate spec); technology effect on production/capabilities (TEC-10 —
+what bonuses modify is unnamed in canon, owner input pending); internal applications of capacity
+(slots are bound to issued licences only); island/market restriction on licence deals; planet-side
+licences (C2); dedicated `capacity_pay`/`licence_pay` posting reasons (owner-merge); licence
+UI/CLI presentation.

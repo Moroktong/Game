@@ -19,6 +19,12 @@
  * Лестница, кривая цены и владельцы — в src/core/tech.ts; здесь только разбор
  * действия и отказ с причиной `tech.*`.
  *
+ * Лицензии на технологии (spec licences, D4): `tech_capacity_buy` — покупка
+ * слотов ёмкости за сжигание, `tech_licence_sell` — платная выдача лицензии
+ * (обычная проводка между предприятиями), `tech_licence_revoke` — отзыв
+ * лицензии с каскадом по потомкам. Реестр лицензий, гарды и проводки — в
+ * src/core/licence.ts; здесь только разбор действия и отказ `licence.*`.
+ *
  * Заявка уходит только на рынок своего острова (GEO-04): предприятие торгует
  * там, где стоит, и цену берёт с того же рынка.
  *
@@ -43,6 +49,12 @@ import {
   type Planet,
   type PlanetReason,
 } from './planet';
+import {
+  applyCapacityBuy,
+  applyLicenceRevoke,
+  applyLicenceSell,
+  type LicenceReason,
+} from './licence';
 import { buyTech, type TechReason, type TechsState } from './tech';
 import type { World } from './world';
 
@@ -144,12 +156,60 @@ export interface TechBuyAction {
   readonly tech: string;
 }
 
+/**
+ * Покупка слотов ёмкости технологии (spec licences, D4): предприятие платит
+ * на счёт mint с причиной 'market_pay' — вливание СГОРАЕТ (Q22), тот же класс
+ * сжигания, что `tech_buy` и `planet_buy`.
+ */
+export interface TechCapacityBuyAction {
+  readonly type: 'tech_capacity_buy';
+  /** id предприятия-покупателя ёмкости. */
+  readonly enterprise: string;
+  /** id технологии. */
+  readonly tech: string;
+  /** Сколько слотов купить, целое ≥ 1. */
+  readonly slots: number;
+}
+
+/**
+ * Продажа лицензии на технологию (spec licences, D4): обычная проводка
+ * покупатель → продавец, бесплатной выдачи нет (TEC-06, цена ≥ 1).
+ */
+export interface TechLicenceSellAction {
+  readonly type: 'tech_licence_sell';
+  /** id предприятия-продавца лицензии. */
+  readonly seller: string;
+  /** id предприятия-покупателя лицензии. */
+  readonly buyer: string;
+  /** id технологии. */
+  readonly tech: string;
+  /** Цена лицензии в сотых долях кредита, целое ≥ 1. */
+  readonly price: number;
+}
+
+/**
+ * Отзыв лицензии (spec licences, D4): лицензия и все её потомки умирают,
+ * денег отзыв не двигает.
+ */
+export interface LicenceRevokeAction {
+  readonly type: 'tech_licence_revoke';
+  /** id предприятия-отзывателя (должен быть эмитентом лицензии). */
+  readonly enterprise: string;
+  /** id технологии. */
+  readonly tech: string;
+  /** id отзываемой лицензии. */
+  readonly licenceId: number;
+}
+
 export type Action =
   | PlaceOrderAction
   | CreateContractAction
   | PlanetSellAction
   | PlanetBuyAction
-  | TechBuyAction;
+  | TechBuyAction
+  | TechCapacityBuyAction
+  | TechLicenceSellAction
+  | LicenceRevokeAction;
 
 /** Причина отклонения действия. 'ok' — действие применено. */
 export type ActionReason =
@@ -168,7 +228,8 @@ export type ActionReason =
   | 'no_goods'
   | 'no_space'
   | PlanetReason
-  | TechReason;
+  | TechReason
+  | LicenceReason;
 
 /** Результат действия: либо применено, либо отклонено с причиной. */
 export interface ActionResult {
@@ -296,6 +357,12 @@ export function applyAction(world: ActionWorld, action: Action): ActionResult {
       }
       case 'tech_buy':
         return buyTech(world, world.ledger, action);
+      case 'tech_capacity_buy':
+        return applyCapacityBuy(world, action);
+      case 'tech_licence_sell':
+        return applyLicenceSell(world, action);
+      case 'tech_licence_revoke':
+        return applyLicenceRevoke(world, action);
       default:
         return reject('unknown_action');
     }

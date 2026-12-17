@@ -28,11 +28,16 @@ Rules checked by the test:
   `Math.random`, `performance.`, `window`, `document`, `localStorage`, `fetch(`, `setTimeout`,
   `setInterval`, `node:fs`, `process.`, and no import of `prototype`.
 
+The dependency graph is one-way: `src/ui` and `src/sim` (top) import `src/prototype` and
+`src/core`; `src/prototype` imports `src/core`; `src/core` imports nothing above it. No cycles, no
+upward imports.
+
 ## Principles
 
 1. **Core without an environment.** `src/core` has no DOM, no `Date.now`, no `new Date`, no
-   `Math.random`, no timers, no `process` and no imports from `src/prototype`. This is a test,
-   not a convention.
+   `Math.random`, no timers, no `process`, no file system, no real clock, and no imports from
+   `src/prototype`, `src/ui` or `src/sim`: the core knows nothing about the interface, the file
+   system, wall-clock time or the prototype. This is a test, not a convention.
 2. **Determinism by seed.** All randomness goes through `src/core/rng.ts` (mulberry32). The
    generator state is part of the world and part of the hash. Same seed + same number of ticks =
    same `stateHash`.
@@ -66,6 +71,14 @@ Rules checked by the test:
 | `energy.ts` | sources (fuel reactor, solar), `drawPower`, `grantPower`, `compareId` |
 | `market.ts` | system market: per-tick orders, atomic trades, price from demand/supply, `stepMarket` |
 | `contracts.ts` | supply contracts: schedule, misses, termination, `stepContracts` |
+| `geography.ts` | islands and routes: the world geography graph |
+| `islands.ts` | island helpers: `DEFAULT_ISLAND` and island/account id utilities |
+| `deposits.ts` | deposits and extraction limits (GEO-11) |
+| `sinks.ts` | scenario-configured money sinks (periodic removal from accounts) |
+| `systems.ts` | `MechanicsSystem` contract (`decide`/`apply`) and `runSystems`: runs the world's system list in its fixed order each tick; per-mechanic deterministic RNG (`mechanicRng`), scenario flags |
+| `ownership.ts` | ownership register: records which account owns which enterprise (`issueShares`, `executeShareDeal`, `validateOwnership`) |
+| `shares.ts` | share market: share trading at a valuation recomputed from ledger aggregates (`createShareMarketSystem`) |
+| `metrics.ts` | derived read-only metrics for tests, never part of the canonical state, incl. `islandMoneyStocks` and `islandPriceWedge` (GEO-22) |
 | `action.ts` | single external action entry point: `applyAction` (`placeOrder`, `createContract`) |
 | `policy.ts` | bot policy: declarative per-good rules, `validatePolicy`, `stepBots` (bots act through `applyAction`) |
 | `report.ts` | enterprise report from the ledger: financials, downtime diagnosis on a copy |
@@ -87,21 +100,17 @@ Rules checked by the test:
 
 | Path | Contents |
 | --- | --- |
-| `data/scenarios/` | balance numbers: `base.json`, `prototype-market.json`, `stage2.json`, `stage2-bots.json` |
+| `data/scenarios/` | balance numbers: `base.json`, `prototype-market.json`, `stage2.json`, `stage2-bots.json`, `stage2-live.json`, `stage2-corp.json`, `stage2-shares.json`, `stage2-islands.json`, `stage2-deadzone.json`, `stage2-frontier.json`, `stage2-boom.json`, `stage2-money.json` |
 | `data/rules/` | reference lists: `posting-reasons.json` (mirror of `POSTING_REASONS`) |
-| `tests/` | vitest suites: `ledger`, `aggregates`, `determinism`, `invariants`, `layers`, `purity`, `prototype`, `enterprise`, `market`, `contracts`, `action`, `policy`, `report`, `report-aggregates`, `stage2` |
-| `scripts/` | `check-allowed-files.sh`: checks that changed files are within an allowed list |
+| `tests/` | 33 vitest suites (`tests/*.test.ts`), incl. golden hashes, liveness, layers and purity guards |
+| `scripts/` | `check-allowed-files.sh`, `gen-state.mjs` (regenerates `STATE.md`), `verify.mjs` (the 5-step verify gate) |
+| `.github/workflows/` | CI workflows: `ci.yml`, `sim.yml`, `bench.yml`, `lockfile.yml`, `allowed-files.yml` |
 
 ## Stage 1 core
 
-| Module | Responsibility |
-| --- | --- |
-| `types.ts` | `CoreScenario`: id, name, startEpochDay, hoursPerDay |
-| `rng.ts` | mulberry32: `createRng`, `nextFloat`, `nextRange`, `nextInt`, `pick` |
-| `hash.ts` | FNV-1a over a string, rounding for canonical state |
-| `calendar.ts` | `civilFromDays`, `daysFromCivil`, `gameDate`, `formatGameDate` |
-| `ledger.ts` | ledger: accounts, postings, invariant, journal |
-| `world.ts` | `createWorld`, `step`, `run`, `canonicalState`, `stateHash` |
+The stage 1 core is the subset `{ types, rng, hash, calendar, ledger, world }` of the module map
+above; responsibilities are listed there once. It is the deterministic ledger-and-world base that
+everything else builds on.
 
 `World = { tick, seed, rng, ledger, hoursPerDay, startEpochDay, scenario }`.
 `step(world)` mutates the world and returns it: `tick += 1` and `ledger.tick = world.tick`.
@@ -151,16 +160,10 @@ the reference is stage 2.
 
 ## Stage 2 core (src/core, on top of the ledger)
 
-| Module | Responsibility |
-| --- | --- |
-| `enterprise.ts` | enterprise: stock, modules (production, storage), `stepEnterprise` |
-| `energy.ts` | sources (fuel reactor, solar), `drawPower`, `grantPower` by id |
-| `market.ts` | system market: per-tick orders, atomic trades, price from demand/supply |
-| `contracts.ts` | supply contracts: schedule, misses, termination |
-| `action.ts` | single entry point for external actions: `applyAction` (`placeOrder`, `createContract`) |
-| `policy.ts` | bot policies as scenario data; bots act only through `applyAction` |
-| `report.ts` | enterprise report from the ledger: financials, downtime diagnosis on a copy |
-| `stage2.ts` | world assembly from a scenario, tick `stepEnterprise -> stepContracts -> stepMarket`, `stage2StateHash` |
+The stage 2 core extends the stage 1 subset with `enterprise`, `energy`, `market`, `contracts`,
+`action`, `policy`, `report`, `stage2` and the later mechanics (`geography`, `islands`, `deposits`,
+`sinks`, `systems`, `ownership`, `shares`, `metrics`). Responsibilities are listed once in
+`## Module map`.
 
 Layer rules inside the core: `enterprise`/`energy` know nothing about money or the market;
 `market` and `contracts` do not import each other; `action` reads `market`, `contracts`,
@@ -209,6 +212,12 @@ If the invariant breaks, the process exits with a non-zero code.
   GitHub Pages, `build.target: 'es2020'`, `build.outDir: 'dist'`.
 - `npm test` = `vitest run` (`environment: 'node'`, `tests/**/*.test.ts`).
 - `npm run typecheck` = `tsc --noEmit`; `npm run dev` / `npm run preview` = vite dev/preview.
+- `npm run verify` = the 5-step gate (`scripts/verify.mjs`): typecheck → test → build → sim
+  prototype-market → sim stage2, checking the pinned state hashes; run it before every merge.
+  `npm run gen:state` regenerates `STATE.md`. The invariant gate is
+  `npx vitest run tests/invariants.test.ts` (part of `npm test`); there is no separate
+  `check:invariants` script (legacy А-5: an alias may be added incidentally in a future tooling
+  update).
 - CI (`.github/workflows/ci.yml`) on every push and pull request: `npm ci` -> `npm test` ->
   `npm run build`. On a push to `main` the `dist` artifact is published through
   `actions/deploy-pages`.

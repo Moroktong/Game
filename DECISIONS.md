@@ -929,3 +929,15 @@ test, and touches no existing scenario or engine file.
 **Deferred.** G-C9 display of the metrics (stage 3 UI), wedge-bound enforcement, per-island
 treasuries and fiscal transfers, cargo in transit and pay-on-delivery (GEO-18), cross-island
 orders, multi-good island pricing.
+
+## 33. Commit convention and historical records (spec 0e)
+
+**Decision.**
+1. Commit convention on a spec branch `work/<id>`: (1) the spec committed verbatim (`Task: spec/<id>.md`); (2) the implementation, possibly touching several files, gates green; (3) the review files verbatim; (4) `npm run gen:state` as a separate commit. Every commit must keep the gates green; main moves only by fast-forward after review ACCEPT. Supersedes the legacy "one file per commit" rule (legacy/docs/PROCESS.md), which stays in the legacy archive.
+2. Historical records — `spec/`, `review/`, `legacy/` — are never rewritten after merge. Corrections are appended as a dated erratum section at the end of the file (first application: the spec/1d.md erratum in this spec).
+3. Legacy AUTO-DECISIONS А-1 ("contracts are not part of the scenario schema") is superseded by ADR 21 (scenario `contracts[]`); recorded here because `legacy/` is read-only.
+4. Legacy AUTO-DECISIONS А-5 is carried over: there is no `check:invariants` npm script; the invariant gate command is `npx vitest run tests/invariants.test.ts` (part of `npm test`); an alias remains optional and may be added incidentally in a future tooling update.
+
+**Why.** The commit flow and the history rules lived only in legacy docs; the root docs must be the single source of truth. One-file-per-commit does not fit the spec → implementation → review → state flow.
+
+**Rejected.** Reviving one-file-per-commit (splits atomic implementations); rewriting historical specs in place (destroys the review trail); adding a `check:invariants` alias now (no value while `npm test` covers it).

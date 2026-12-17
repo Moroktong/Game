@@ -37,6 +37,10 @@ Source: `src/core/ledger.ts`.
   only. Rejected postings are counted in `rejectedPostings` only.
 - `ledger.aggregates` holds per-`(tick, account, reason, direction)` sums (`src/core/aggregates.ts`);
   it is not part of the canonical state, so it does not change any hash.
+- Period sums for any time range MUST be computed from `ledger.aggregates` (per
+  `(tick, account, reason, direction)`), never by summing the ring journal: the journal is capped at
+  `JOURNAL_LIMIT = 200` entries and is not a complete history (rule carried from legacy
+  DECISIONS §16.8; see legacy task `fix-report-aggregates`).
 
 ## World & time
 
@@ -56,7 +60,7 @@ Sources: `src/core/world.ts`, `src/core/calendar.ts`, `src/core/types.ts`.
 
 ## Determinism
 
-Sources: `src/core/rng.ts`, `src/core/hash.ts`.
+Sources: `src/core/rng.ts`, `src/core/hash.ts`, `src/core/world.ts` (`canonicalState`, `stateHash`).
 
 - The only source of randomness is mulberry32 in `src/core/rng.ts`:
   `createRng(seed)`, `nextFloat(rng)`, `mulberry32(seed)` (closure over the same algorithm),
@@ -634,3 +638,9 @@ canonical key was added. The new scenario `stage2-shares` pins its own hash in i
   and share deals conserve bp — `totalHeldBp` is unchanged by trading on every tick.
 - `src/core` is pure: no DOM, `Date.now`, `new Date`, `Math.random`, timers, `process`, `fetch`,
   `node:fs`, and no import of `src/prototype` (`tests/purity.test.ts`).
+
+**Not an invariant.** The legacy rule "no allocations in `step`" (legacy DECISIONS §16.4) is not
+enforced in the stage 2 core: per-tick buffers are allocated in `enterprise`, `market`, `contracts`
+and `stage2`. This is known performance debt with no determinism impact (transient buffers are not
+part of the canonical state or the state hash). A future performance spec may introduce
+pre-allocated buffers; until then §16.4 must not be treated as a live invariant.

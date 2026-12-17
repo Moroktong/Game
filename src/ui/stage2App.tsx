@@ -1,12 +1,22 @@
 /**
- * Экран мира этапа 2 (spec ui-e1, D5/D6/D7).
- * Только чтение: снимок Stage2Snapshot и команды движку (скорость, шаг).
- * Действия игрока (applyAction) в этом срезе не показываются — spec ui-e2.
+ * Экран мира этапа 2 (spec ui-e1, D5/D6/D7; spec ui-e2, D2/D4/D5/D6/D10).
+ * Снимок Stage2Snapshot и команды движку: скорость 0..1000 ползунком и
+ * пресетами, шаг, ускорение до тика; вкладки «Карта» (только при географии)
+ * и «Действия»; в «Сводке» — панель проверки воспроизводимости.
+ * Мир меняется только через engine.act → applyAction.
  */
 import { useEffect, useState } from 'preact/hooks';
 
+import { ActionsPanel } from './actions';
+import { DeterminismPanel } from './determinism';
 import { formatMoney } from './format';
-import type { Stage2Engine, Stage2Snapshot, Stage2Speed } from './stage2Engine';
+import { SchematicMap } from './map';
+import {
+  FAST_FORWARD_LIMIT_TICKS,
+  type Stage2Engine,
+  type Stage2Snapshot,
+  type Stage2Speed,
+} from './stage2Engine';
 
 const SPEEDS: Array<{ value: Stage2Speed; label: string }> = [
   { value: 0, label: 'Пауза' },
@@ -15,7 +25,15 @@ const SPEEDS: Array<{ value: Stage2Speed; label: string }> = [
   { value: 100, label: 'x100' },
 ];
 
-type TabId = 'summary' | 'enterprises' | 'markets' | 'contracts' | 'postings' | 'planet';
+type TabId =
+  | 'summary'
+  | 'enterprises'
+  | 'markets'
+  | 'contracts'
+  | 'postings'
+  | 'planet'
+  | 'map'
+  | 'actions';
 
 const TABS: Array<{ id: TabId; label: string }> = [
   { id: 'summary', label: 'Сводка' },
@@ -24,6 +42,8 @@ const TABS: Array<{ id: TabId; label: string }> = [
   { id: 'contracts', label: 'Договоры' },
   { id: 'postings', label: 'Проводки' },
   { id: 'planet', label: 'Планета и техи' },
+  { id: 'map', label: 'Карта' },
+  { id: 'actions', label: 'Действия' },
 ];
 
 const integer = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
@@ -39,7 +59,12 @@ export function Stage2App({ engine, scenarioName }: Stage2AppProps) {
 
   useEffect(() => engine.subscribe(setState), [engine]);
 
-  const tabs = TABS.filter((item) => item.id !== 'planet' || state.planet !== null || state.techs !== undefined);
+  const scenario = engine.getScenario();
+  const tabs = TABS.filter((item) => {
+    if (item.id === 'planet') return state.planet !== null || state.techs !== undefined;
+    if (item.id === 'map') return state.geography !== null;
+    return true;
+  });
 
   return (
     <main class="app">
@@ -74,9 +99,28 @@ export function Stage2App({ engine, scenarioName }: Stage2AppProps) {
             </button>
           ))}
         </div>
-        <button type="button" class="button" onClick={() => engine.step()}>
-          шаг
-        </button>
+        <label class="field controls__slider">
+          <span class="field__label">Скорость: {integer.format(state.speed)}</span>
+          <input
+            type="range"
+            class="slider"
+            min="0"
+            max="1000"
+            step="1"
+            value={state.speed}
+            aria-label="Скорость 0..1000"
+            data-testid="speed-slider"
+            onInput={(event) =>
+              engine.setSpeed(Number((event.currentTarget as HTMLInputElement).value))
+            }
+          />
+        </label>
+        <div class="controls__row">
+          <button type="button" class="button" onClick={() => engine.step()}>
+            шаг
+          </button>
+          <FastForwardControl engine={engine} state={state} />
+        </div>
       </section>
 
       <nav class="tabs" role="tablist">
@@ -94,17 +138,86 @@ export function Stage2App({ engine, scenarioName }: Stage2AppProps) {
         ))}
       </nav>
 
-      {tab === 'summary' && <Summary state={state} />}
+      {tab === 'summary' && <Summary scenario={scenario} state={state} />}
       {tab === 'enterprises' && <Enterprises state={state} />}
       {tab === 'markets' && <Markets state={state} />}
       {tab === 'contracts' && <Contracts state={state} />}
       {tab === 'postings' && <Postings state={state} />}
       {tab === 'planet' && <PlanetAndTechs state={state} />}
+      {tab === 'map' && state.geography !== null && (
+        <section class="panel">
+          <h2 class="panel__title">Карта</h2>
+          <SchematicMap
+            geography={state.geography}
+            deposits={state.deposits}
+            shipPositions={state.shipPositions}
+            hasPlanet={state.planet !== null}
+          />
+          <p class="panel__note">
+            Схема без координат: острова по кругу в порядке id, линии — маршруты.
+          </p>
+        </section>
+      )}
+      {tab === 'actions' && <ActionsPanel engine={engine} state={state} />}
     </main>
   );
 }
 
-function Summary({ state }: { state: Stage2Snapshot }) {
+function FastForwardControl({ engine, state }: { engine: Stage2Engine; state: Stage2Snapshot }) {
+  const [value, setValue] = useState('');
+  const trimmed = value.trim();
+  const target = /^\d+$/.test(trimmed) ? Number(trimmed) : null;
+  const running = state.fastForwardTarget !== null;
+  let hint = '';
+  if (target !== null) {
+    if (target <= state.tick) hint = 'цель должна быть больше текущего тика';
+    else if (target > state.tick + FAST_FORWARD_LIMIT_TICKS) hint = 'не дальше 100000 тиков';
+  }
+  const valid = target !== null && hint === '';
+
+  return (
+    <div class="controls__ff">
+      <label class="field">
+        <span class="field__label">До тика</span>
+        <input
+          class="field__input"
+          type="number"
+          inputMode="numeric"
+          step="1"
+          value={value}
+          aria-label="До тика"
+          data-testid="fast-forward-target"
+          onInput={(event) => setValue((event.currentTarget as HTMLInputElement).value)}
+        />
+      </label>
+      <button
+        type="button"
+        class="button"
+        disabled={!valid || running}
+        data-testid="fast-forward-start"
+        onClick={() => {
+          if (target !== null && valid) engine.fastForwardTo(target);
+        }}
+      >
+        ускорить до тика
+      </button>
+      {running && (
+        <span class="field__hint" data-testid="fast-forward-progress">
+          ускорение до тика {state.fastForwardTarget}…
+        </span>
+      )}
+      {hint !== '' && <span class="field__hint">{hint}</span>}
+    </div>
+  );
+}
+
+function Summary({
+  scenario,
+  state,
+}: {
+  scenario: ReturnType<Stage2Engine['getScenario']>;
+  state: Stage2Snapshot;
+}) {
   const planetTotal =
     state.planet === null ? 0 : state.planet.goods.reduce((sum, good) => sum + good.received, 0);
   const techList = state.techs?.techs ?? [];
@@ -186,6 +299,8 @@ function Summary({ state }: { state: Stage2Snapshot }) {
           </>
         )}
       </dl>
+
+      <DeterminismPanel scenario={scenario} state={state} />
     </section>
   );
 }

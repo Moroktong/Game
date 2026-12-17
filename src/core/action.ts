@@ -14,6 +14,11 @@
  * Формулы, проверки и изменение склада — в src/core/planet.ts; здесь только
  * разбор действия и отказ с причиной `planet.*`.
  *
+ * Покупка технологии (spec tech-ladder, D5): `tech_buy` — предприятие платит
+ * планете за технологию на счёт mint с причиной 'market_pay' (сжигание).
+ * Лестница, кривая цены и владельцы — в src/core/tech.ts; здесь только разбор
+ * действия и отказ с причиной `tech.*`.
+ *
  * Заявка уходит только на рынок своего острова (GEO-04): предприятие торгует
  * там, где стоит, и цену берёт с того же рынка.
  *
@@ -38,6 +43,7 @@ import {
   type Planet,
   type PlanetReason,
 } from './planet';
+import { buyTech, type TechReason, type TechsState } from './tech';
 import type { World } from './world';
 
 /**
@@ -57,6 +63,12 @@ export interface ActionWorld extends World {
    * нет, и любое планетное действие отклоняется с 'planet.no_planet'.
    */
   readonly planet?: Planet | null;
+  /**
+   * Реестр технологий (spec tech-ladder, D5): лестница планеты, счётчики
+   * покупок и владельцы. Не задан — секции techs в сценарии нет, и любое
+   * действие tech_buy отклоняется с 'tech.no_techs'.
+   */
+  readonly techs?: TechsState;
 }
 
 /** Заявка предприятия на рынок системы. */
@@ -119,7 +131,25 @@ export interface PlanetBuyAction {
   readonly quantity: number;
 }
 
-export type Action = PlaceOrderAction | CreateContractAction | PlanetSellAction | PlanetBuyAction;
+/**
+ * Покупка технологии у планеты (spec tech-ladder, D5): предприятие платит на
+ * счёт mint с причиной 'market_pay' — деньги уходят из оборота (сжигание).
+ * Продать технологию нельзя (решение владельца 17.12 00:22).
+ */
+export interface TechBuyAction {
+  readonly type: 'tech_buy';
+  /** id предприятия-покупателя. */
+  readonly enterprise: string;
+  /** id технологии. */
+  readonly tech: string;
+}
+
+export type Action =
+  | PlaceOrderAction
+  | CreateContractAction
+  | PlanetSellAction
+  | PlanetBuyAction
+  | TechBuyAction;
 
 /** Причина отклонения действия. 'ok' — действие применено. */
 export type ActionReason =
@@ -137,7 +167,8 @@ export type ActionReason =
   | 'no_money'
   | 'no_goods'
   | 'no_space'
-  | PlanetReason;
+  | PlanetReason
+  | TechReason;
 
 /** Результат действия: либо применено, либо отклонено с причиной. */
 export interface ActionResult {
@@ -263,6 +294,8 @@ export function applyAction(world: ActionWorld, action: Action): ActionResult {
         const outcome = applyPlanetBuy(world, action);
         return outcome.ok ? ok() : reject(outcome.reason);
       }
+      case 'tech_buy':
+        return buyTech(world, world.ledger, action);
       default:
         return reject('unknown_action');
     }

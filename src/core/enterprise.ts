@@ -11,6 +11,13 @@
  * место под выходы. Модуль без мощности, без входов или без места простаивает:
  * перераспределения мощности и второго прохода нет.
  *
+ * Если на острове предприятия есть месторождение товара (src/core/deposits.ts),
+ * выход этого товара за тик ограничен остатком отдачи: выпускается
+ * min(объявленное, depositYield). Остаток отдачи общий на (остров, товар) и
+ * тратится в порядке обхода: предприятия по возрастанию id, внутри них модули
+ * по возрастанию id. Модуль, у которого все выходы вышли нулевыми, не работает и
+ * входы не расходует. Без месторождений шаг идёт байт в байт как раньше.
+ *
  * Файл не знает про деньги: счёт предприятия — только id, проводки делают
  * рынок и контракты. Случайности в шаге нет, шаг детерминирован состоянием.
  */
@@ -22,6 +29,8 @@ import {
   type PowerRequest,
   type Stock,
 } from './energy';
+import { consumeYield, depositYield, type Deposit } from './deposits';
+import { DEFAULT_ISLAND } from './islands';
 
 /** Модуль производства: входы и выходы за один тик, потребность в мощности. */
 export interface ProductionModule {
@@ -49,6 +58,11 @@ export interface Enterprise {
   readonly id: string;
   /** id счёта предприятия в книге проводок. */
   readonly accountId: string;
+  /**
+   * Остров предприятия: рынок своего острова (src/core/geography.ts).
+   * Не задан в описании — DEFAULT_ISLAND (''), один общий рынок.
+   */
+  readonly island: string;
   /** Товар → целое количество. Нет ключа — ноль. */
   stock: Stock;
   /** Модули; порядок хранения свободный, шаг сортирует их по id. */
@@ -58,6 +72,8 @@ export interface Enterprise {
 export interface EnterpriseConfig {
   readonly id: string;
   readonly accountId: string;
+  /** Остров предприятия; не задан — DEFAULT_ISLAND. */
+  readonly island?: string;
   readonly stock?: Readonly<Stock>;
   readonly modules?: readonly EnterpriseModule[];
 }
@@ -119,6 +135,7 @@ export function createEnterprise(config: EnterpriseConfig): Enterprise {
   return {
     id: config.id,
     accountId: config.accountId,
+    island: config.island ?? DEFAULT_ISLAND,
     stock,
     modules: (config.modules ?? []).slice(),
   };
@@ -152,20 +169,71 @@ function hasInputs(enterprise: Enterprise, module: ProductionModule): boolean {
   return true;
 }
 
-function hasRoom(enterprise: Enterprise, module: ProductionModule): boolean {
+/** Запланированный выход модуля за тик: объявленное и фактическое количество. */
+interface OutputPlan {
+  readonly good: string;
+  /** Объявленное в модуле количество за тик. */
+  readonly wanted: number;
+  /** Сколько модуль выпустит: у товара с месторождением — не больше остатка отдачи. */
+  readonly actual: number;
+  /** Месторождение товара на острове предприятия; нет — выход не ограничен. */
+  readonly deposit: Deposit | undefined;
+}
+
+/** Месторождения острова предприятия по товару (первое по порядку). */
+function islandDeposits(
+  enterprise: Enterprise,
+  deposits: readonly Deposit[],
+): Map<string, Deposit> {
+  const byGood = new Map<string, Deposit>();
+  for (const deposit of deposits) {
+    if (deposit.island !== enterprise.island) continue;
+    if (byGood.has(deposit.good)) continue;
+    byGood.set(deposit.good, deposit);
+  }
+  return byGood;
+}
+
+/**
+ * План выпуска модуля: выход товара с месторождением ограничен остатком
+ * отдачи (min(объявленное, depositYield)). Сам остаток здесь не тратится:
+ * его списывает produce, и только если модуль действительно работает.
+ */
+function planOutputs(
+  module: ProductionModule,
+  deposits: ReadonlyMap<string, Deposit>,
+): OutputPlan[] {
+  const plan: OutputPlan[] = [];
   for (const good of Object.keys(module.outputs)) {
-    const room = storageLimit(enterprise, good) - stockOf(enterprise, good);
-    if (room < (module.outputs[good] as number)) return false;
+    const wanted = module.outputs[good] as number;
+    const deposit = deposits.get(good);
+    const actual = deposit === undefined ? wanted : Math.min(wanted, depositYield(deposit));
+    plan.push({ good, wanted, actual, deposit });
+  }
+  return plan;
+}
+
+function hasRoom(enterprise: Enterprise, plan: readonly OutputPlan[]): boolean {
+  for (const row of plan) {
+    const room = storageLimit(enterprise, row.good) - stockOf(enterprise, row.good);
+    if (room < row.actual) return false;
   }
   return true;
 }
 
-function produce(enterprise: Enterprise, module: ProductionModule): void {
+function produce(
+  enterprise: Enterprise,
+  module: ProductionModule,
+  plan: readonly OutputPlan[],
+): void {
   for (const good of Object.keys(module.inputs)) {
     enterprise.stock[good] = stockOf(enterprise, good) - (module.inputs[good] as number);
   }
-  for (const good of Object.keys(module.outputs)) {
-    enterprise.stock[good] = stockOf(enterprise, good) + (module.outputs[good] as number);
+  for (const row of plan) {
+    // Остаток отдачи списывается только за фактически выпущенное: план и
+    // выпуск идут подряд, состояние месторождения между ними не меняется.
+    const actual = row.deposit === undefined ? row.actual : consumeYield(row.deposit, row.wanted);
+    enterprise.stock[row.good] = stockOf(enterprise, row.good) + actual;
   }
 }
 
@@ -174,11 +242,17 @@ function produce(enterprise: Enterprise, module: ProductionModule): void {
  *
  * 1. Источники дают мощность, топливо реакторов уходит со склада.
  * 2. Мощность раздаётся модулям производства по возрастанию id.
- * 3. Модуль с мощностью производит партию, если есть входы и место.
+ * 3. Модуль с мощностью планирует выходы (с месторождениями острова — не больше
+ *    остатка отдачи) и производит партию, если есть входы и место под плановые
+ *    выходы. Модуль, у которого все выходы нулевые, не работает и входы не тратит.
+ *
+ * deposits — месторождения острова предприятия (общие для всех его предприятий
+ * и модулей); не заданы — шаг байт в байт как раньше.
  */
 export function stepEnterprise(
   enterprise: Enterprise,
   sources: readonly EnergySource[],
+  deposits: readonly Deposit[] = [],
 ): Enterprise {
   const draw = drawPower(enterprise.stock, sources);
 
@@ -193,11 +267,16 @@ export function stepEnterprise(
     .filter((module): module is ProductionModule => module.kind === 'production')
     .sort((a, b) => compareId(a.id, b.id));
 
+  const depositsByGood = islandDeposits(enterprise, deposits);
+
   for (const module of ordered) {
     if (!granted.has(module.id)) continue;
+    const plan = planOutputs(module, depositsByGood);
+    // Все выходы нулевые — модуль не работает и входы не расходует.
+    if (plan.every((row) => row.actual === 0)) continue;
     if (!hasInputs(enterprise, module)) continue;
-    if (!hasRoom(enterprise, module)) continue;
-    produce(enterprise, module);
+    if (!hasRoom(enterprise, plan)) continue;
+    produce(enterprise, module, plan);
   }
 
   return enterprise;

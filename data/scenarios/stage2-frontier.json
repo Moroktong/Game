@@ -1,0 +1,79 @@
+{
+  "id": "stage2-frontier",
+  "name": "Этап 2: фронтир — месторождение руды на fringe",
+  "startEpochDay": 83966,
+  "hoursPerDay": 24,
+  "islands": [
+    { "id": "core", "name": "Ядро", "kind": "core" },
+    { "id": "fringe", "name": "Фронтир", "kind": "frontier" }
+  ],
+  "routes": [
+    { "from": "core", "to": "fringe", "ticks": 15 }
+  ],
+  "goods": [
+    { "id": "ore", "basePrice": 1000, "adjustRateBp": 200, "floor": 500, "cap": 2000 }
+  ],
+  "accounts": [
+    { "id": "acc-treasury", "name": "Казна ядра", "kind": "treasury", "balance": 0, "island": "core" },
+    { "id": "acc-miner", "name": "Счёт шахты ядра", "kind": "player", "balance": 10000000, "island": "core" },
+    { "id": "acc-buyer", "name": "Счёт покупателя ядра", "kind": "player", "balance": 100000000, "island": "core" },
+    { "id": "acc-stock", "name": "Счёт склада ядра", "kind": "player", "balance": 10000000, "island": "core" },
+    { "id": "acc-extractor", "name": "Счёт добытчика фронтира", "kind": "player", "balance": 0, "island": "fringe" }
+  ],
+  "enterprises": [
+    {
+      "id": "core:miner",
+      "accountId": "acc-miner",
+      "stock": {},
+      "modules": [
+        { "kind": "production", "id": "core:miner-prod", "inputs": {}, "outputs": { "ore": 3 }, "powerPerTick": 0 },
+        { "kind": "storage", "id": "core:miner-store", "limits": { "ore": 100 } }
+      ],
+      "policy": {
+        "goods": [
+          { "good": "ore", "sellAbove": 0 }
+        ]
+      }
+    },
+    {
+      "id": "core:buyer",
+      "accountId": "acc-buyer",
+      "stock": {},
+      "modules": [
+        { "kind": "storage", "id": "core:buyer-store", "limits": { "ore": 6000 } }
+      ],
+      "policy": {
+        "goods": [
+          { "good": "ore", "buyUpTo": 5000 }
+        ]
+      }
+    },
+    {
+      "id": "core:stock",
+      "accountId": "acc-stock",
+      "stock": {},
+      "modules": [
+        { "kind": "storage", "id": "core:stock-store", "limits": { "ore": 3000 } }
+      ]
+    },
+    {
+      "id": "fringe:extractor",
+      "accountId": "acc-extractor",
+      "stock": {},
+      "modules": [
+        { "kind": "production", "id": "fringe:extractor-prod", "inputs": {}, "outputs": { "ore": 10 }, "powerPerTick": 0 }
+      ],
+      "policy": {
+        "goods": [
+          { "good": "ore", "sellAbove": 2, "reserve": 2 }
+        ]
+      }
+    }
+  ],
+  "deposits": [
+    { "island": "fringe", "good": "ore", "initialYield": 10, "floorYield": 2, "decayStepUnits": 100 }
+  ],
+  "contracts": [
+    { "from": "fringe:extractor", "to": "core:stock", "good": "ore", "quantityPerPeriod": 2, "pricePerUnit": 1000, "periodTicks": 1 }
+  ]
+}

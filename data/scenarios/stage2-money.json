@@ -1,0 +1,84 @@
+{
+  "id": "stage2-money",
+  "name": "Этап 2: деньги островов — дефицит ядра и клин цен",
+  "startEpochDay": 83966,
+  "hoursPerDay": 24,
+  "islands": [
+    { "id": "core", "name": "Ядро", "kind": "core" },
+    { "id": "fringe", "name": "Фронтир", "kind": "frontier" }
+  ],
+  "routes": [
+    { "from": "core", "to": "fringe", "ticks": 15 }
+  ],
+  "goods": [
+    { "id": "ore", "basePrice": 1000, "adjustRateBp": 200, "floor": 500, "cap": 2000 }
+  ],
+  "accounts": [
+    { "id": "importer", "name": "Счёт импортёра ядра", "kind": "player", "balance": 500000, "island": "core" },
+    { "id": "localseller", "name": "Счёт местного продавца ядра", "kind": "player", "balance": 0, "island": "core" },
+    { "id": "exporter", "name": "Счёт экспортёра фронтира", "kind": "player", "balance": 0, "island": "fringe" },
+    { "id": "localbuyer", "name": "Счёт местного покупателя фронтира", "kind": "player", "balance": 30000000, "island": "fringe" }
+  ],
+  "enterprises": [
+    {
+      "id": "core:importer",
+      "accountId": "importer",
+      "stock": {},
+      "modules": [
+        { "kind": "storage", "id": "core:importer-store", "limits": { "ore": 5000 } }
+      ]
+    },
+    {
+      "id": "core:localseller",
+      "accountId": "localseller",
+      "stock": {},
+      "modules": [
+        { "kind": "production", "id": "core:localseller-prod", "inputs": {}, "outputs": { "ore": 10 }, "powerPerTick": 0 },
+        { "kind": "storage", "id": "core:localseller-store", "limits": { "ore": 3000 } }
+      ],
+      "policy": {
+        "goods": [
+          { "good": "ore", "sellAbove": 0, "reserve": 0 }
+        ]
+      }
+    },
+    {
+      "id": "fringe:exporter",
+      "accountId": "exporter",
+      "stock": {},
+      "modules": [
+        { "kind": "production", "id": "fringe:exporter-prod", "inputs": {}, "outputs": { "ore": 10 }, "powerPerTick": 0 },
+        { "kind": "storage", "id": "fringe:exporter-store", "limits": { "ore": 3000 } }
+      ],
+      "policy": {
+        "goods": [
+          { "good": "ore", "sellAbove": 0, "reserve": 0 }
+        ]
+      }
+    },
+    {
+      "id": "fringe:localbuyer",
+      "accountId": "localbuyer",
+      "stock": {},
+      "modules": [
+        { "kind": "storage", "id": "fringe:localbuyer-store", "limits": { "ore": 20000 } }
+      ],
+      "policy": {
+        "goods": [
+          { "good": "ore", "buyUpTo": 20000 }
+        ]
+      }
+    }
+  ],
+  "contracts": [
+    {
+      "from": "fringe:exporter",
+      "to": "core:importer",
+      "good": "ore",
+      "quantityPerPeriod": 10,
+      "pricePerUnit": 1000,
+      "periodTicks": 1,
+      "totalPayments": 60
+    }
+  ]
+}

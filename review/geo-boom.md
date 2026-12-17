@@ -1,0 +1,20 @@
+# Drift review (reviewer A) — spec geo-boom (GEO-15)
+
+Branch work/geo-boom, diff 5953fdf..5679dc70. Files: NEW spec/geo-boom.md (verbatim at eb56c8f, sha256 f554f0b9… matches), NEW data/scenarios/stage2-boom.json, NEW tests/boom-liveness.test.ts, MOD MECHANICS.md, MOD DECISIONS.md. `git diff --stat 5953fdf..5679dc70 -- src/` is empty; protected paths (src/core/ledger.ts, .github/workflows, data/rules, tests/golden.test.ts, scripts/verify.mjs) show zero diff; no existing scenario/test touched. Re-ran `npx vitest run`: 32 files / 409 tests passed, golden 6/6 unchanged (ba69e527, 8c8787ad …), boom-liveness 3/3 green.
+
+verdict: ACCEPT
+
+concept drift: none. GEO-15 essence "rich frontier site triggers a rush → oversupply → price collapse → stranded capital" is demonstrated, not merely claimed: rush = three extractors (fringe:extractor-1/2/3, 10 ore/tick each) sharing the single deposit (fringe, ore; initialYield 30) (data/scenarios/stage2-boom.json:29-74); oversupply/bust = buyer buyUpTo 2000 saturation with storage 3000 (:66-76); collapse = fringe/ore floor 500 reached (test G2, tests/boom-liveness.test.ts:117); stranded capital = 900 ore in full 300-limit warehouses (G3 :121-123), deposit cumulative stalled t500→t1000 (G4 :126-127), yield at floor 3 < 30 (G5 :130-131), extractor balances plateaued 1,142,803 / 1,136,803 / 1,128,803 (G6 :134-139), buyer stock 2000 (:142). Spec §8 out-of-scope honored: no GEO-18 transit state, no FIN-09/10 mechanism, no engine code.
+
+mechanics drift: none. MECHANICS.md new "## Frontier boom/bust (GEO-15)" sits at MECHANICS.md:294, directly after the closing of "## Deposits and extraction (GEO-11)" (:242-293) and before "## Contracts" (:331). It states the cycle is emergent with no engine code (:296-299), the rush as shared per-(island,good) allowance in enterprise-id order (:301-304), oversupply as buyUpTo saturation or maxByMoney = 0 (:305-307), collapse bounded in [floor, cap] with no overshoot (:308-311), stranded capital as the pre-transit observable with the in-transit leg deferred to GEO-18 (:312-316), FIN-10 outcome-level only (:317-319), and cites stage2-boom + tests/boom-liveness.test.ts with calibrated actuals and pinned hashes 6a6dab5c / 209307ea (:320-329). DECISIONS.md ADR 31 carries D1–D6 verbatim-bolded, plus scenario/calibration/verification/deferred blocks (DECISIONS.md:791-851). Bars in the test match spec thresholds exactly: G1 `>= 1900` and `<= 2000`, G2 `=== 500`, G3 `>= 600`, G4 cumulative(1000) === cumulative(500), G5 yield === floorYield && < initialYield, G6 per-extractor `>= 100_000` && balance(1000) === balance(500), buyer stock === 2000; hashes 6a6dab5c / 209307ea pinned (tests/boom-liveness.test.ts:59-61) and seed 43 asserted different (:159-160). No new posting reason, canonical key or RNG use — src/ untouched.
+
+non-blocking notes:
+- Calibration note only: spec §3.1 estimated the price fall at "~36 ticks"; the actual is ~69 ticks. The spec estimate was arithmetically off — a 2%/tick multiplicative decay from 2000 to 500 takes ln(4)/ln(1/0.98) ≈ 68.5 ticks — so the code is right and no tuning was needed; G1–G6 all green.
+- Treasury account `acc-treasury` is placed on island `fringe` (data/scenarios/stage2-boom.json:12) whereas stage2-frontier.json puts it on `core`; fringe is the only island here and stepSinks requires exactly one treasury, so this is the only possible designation.
+- The G1 assertion also pins `peakPrice <= 2000`, an extra bound beyond the spec bar (consistent with the scenario cap; harmless).
+- Sample at t = 500 is taken inside `onTick`, i.e. the post-tick state; since balances and cumulative are already flat well before tick 110 the comparison is safe, but a comment stating post-tick semantics would make the intent clearer.
+- Minor: the MECHANICS section renders "; " between the scenario description and "tests/boom-liveness.test.ts fixes the bars" as a sentence break — purely cosmetic.
+
+conditions: none (ACCEPT).
+
+Verified read-only; no tracked file modified, nothing committed.

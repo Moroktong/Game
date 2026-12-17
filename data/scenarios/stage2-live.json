@@ -1,0 +1,2475 @@
+{
+  "id": "stage2-live",
+  "name": "Этап 2: живой мир — 50 предприятий, контракты и стоки",
+  "startEpochDay": 83966,
+  "hoursPerDay": 24,
+  "goods": [
+    {
+      "id": "ore",
+      "basePrice": 1000,
+      "adjustRateBp": 200,
+      "floor": 500,
+      "cap": 2000
+    },
+    {
+      "id": "metal",
+      "basePrice": 2000,
+      "adjustRateBp": 200,
+      "floor": 1000,
+      "cap": 4000
+    },
+    {
+      "id": "parts",
+      "basePrice": 5000,
+      "adjustRateBp": 200,
+      "floor": 2500,
+      "cap": 10000
+    }
+  ],
+  "accounts": [
+    {
+      "id": "acc-treasury",
+      "name": "Казна",
+      "kind": "treasury",
+      "balance": 0
+    },
+    {
+      "id": "acc-mine-01",
+      "name": "Счёт шахты-01",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-mine-02",
+      "name": "Счёт шахты-02",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-mine-03",
+      "name": "Счёт шахты-03",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-mine-04",
+      "name": "Счёт шахты-04",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-mine-05",
+      "name": "Счёт шахты-05",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-mine-06",
+      "name": "Счёт шахты-06",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-mine-07",
+      "name": "Счёт шахты-07",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-mine-08",
+      "name": "Счёт шахты-08",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-mine-09",
+      "name": "Счёт шахты-09",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-mine-10",
+      "name": "Счёт шахты-10",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-mine-11",
+      "name": "Счёт шахты-11",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-mine-12",
+      "name": "Счёт шахты-12",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-mine-13",
+      "name": "Счёт шахты-13",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-mine-14",
+      "name": "Счёт шахты-14",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-mine-15",
+      "name": "Счёт шахты-15",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-mine-16",
+      "name": "Счёт шахты-16",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-mine-17",
+      "name": "Счёт шахты-17",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-mine-18",
+      "name": "Счёт шахты-18",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-mine-19",
+      "name": "Счёт шахты-19",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-mine-20",
+      "name": "Счёт шахты-20",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-mine-21",
+      "name": "Счёт шахты-21",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-mine-22",
+      "name": "Счёт шахты-22",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-smelter-01",
+      "name": "Счёт плавильни-01",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-smelter-02",
+      "name": "Счёт плавильни-02",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-smelter-03",
+      "name": "Счёт плавильни-03",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-smelter-04",
+      "name": "Счёт плавильни-04",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-smelter-05",
+      "name": "Счёт плавильни-05",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-smelter-06",
+      "name": "Счёт плавильни-06",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-smelter-07",
+      "name": "Счёт плавильни-07",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-smelter-08",
+      "name": "Счёт плавильни-08",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-smelter-09",
+      "name": "Счёт плавильни-09",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-smelter-10",
+      "name": "Счёт плавильни-10",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-smelter-11",
+      "name": "Счёт плавильни-11",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-smelter-12",
+      "name": "Счёт плавильни-12",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-smelter-13",
+      "name": "Счёт плавильни-13",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-smelter-14",
+      "name": "Счёт плавильни-14",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-smelter-15",
+      "name": "Счёт плавильни-15",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-factory-01",
+      "name": "Счёт завода-01",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-factory-02",
+      "name": "Счёт завода-02",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-factory-03",
+      "name": "Счёт завода-03",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-factory-04",
+      "name": "Счёт завода-04",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-factory-05",
+      "name": "Счёт завода-05",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-factory-06",
+      "name": "Счёт завода-06",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-factory-07",
+      "name": "Счёт завода-07",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-factory-08",
+      "name": "Счёт завода-08",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-factory-09",
+      "name": "Счёт завода-09",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-factory-10",
+      "name": "Счёт завода-10",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-factory-11",
+      "name": "Счёт завода-11",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-factory-12",
+      "name": "Счёт завода-12",
+      "kind": "player",
+      "balance": 100000000
+    },
+    {
+      "id": "acc-consumer",
+      "name": "Счёт внешнего потребителя",
+      "kind": "player",
+      "balance": 2000000000
+    }
+  ],
+  "enterprises": [
+    {
+      "id": "mine-01",
+      "accountId": "acc-mine-01",
+      "stock": {
+        "ore": 30
+      },
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-mine-01",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "mine-01-prod",
+          "inputs": {},
+          "outputs": {
+            "ore": 3
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "mine-01-store",
+          "limits": {
+            "ore": 60
+          }
+        }
+      ]
+    },
+    {
+      "id": "mine-02",
+      "accountId": "acc-mine-02",
+      "stock": {},
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-mine-02",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "mine-02-prod",
+          "inputs": {},
+          "outputs": {
+            "ore": 3
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "mine-02-store",
+          "limits": {
+            "ore": 60
+          }
+        }
+      ]
+    },
+    {
+      "id": "mine-03",
+      "accountId": "acc-mine-03",
+      "stock": {},
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-mine-03",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "mine-03-prod",
+          "inputs": {},
+          "outputs": {
+            "ore": 3
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "mine-03-store",
+          "limits": {
+            "ore": 60
+          }
+        }
+      ]
+    },
+    {
+      "id": "mine-04",
+      "accountId": "acc-mine-04",
+      "stock": {},
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-mine-04",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "mine-04-prod",
+          "inputs": {},
+          "outputs": {
+            "ore": 3
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "mine-04-store",
+          "limits": {
+            "ore": 60
+          }
+        }
+      ]
+    },
+    {
+      "id": "mine-05",
+      "accountId": "acc-mine-05",
+      "stock": {},
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-mine-05",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "mine-05-prod",
+          "inputs": {},
+          "outputs": {
+            "ore": 3
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "mine-05-store",
+          "limits": {
+            "ore": 60
+          }
+        }
+      ]
+    },
+    {
+      "id": "mine-06",
+      "accountId": "acc-mine-06",
+      "stock": {},
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-mine-06",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "mine-06-prod",
+          "inputs": {},
+          "outputs": {
+            "ore": 3
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "mine-06-store",
+          "limits": {
+            "ore": 60
+          }
+        }
+      ]
+    },
+    {
+      "id": "mine-07",
+      "accountId": "acc-mine-07",
+      "stock": {},
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-mine-07",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "mine-07-prod",
+          "inputs": {},
+          "outputs": {
+            "ore": 3
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "mine-07-store",
+          "limits": {
+            "ore": 60
+          }
+        }
+      ]
+    },
+    {
+      "id": "mine-08",
+      "accountId": "acc-mine-08",
+      "stock": {},
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-mine-08",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "mine-08-prod",
+          "inputs": {},
+          "outputs": {
+            "ore": 3
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "mine-08-store",
+          "limits": {
+            "ore": 60
+          }
+        }
+      ]
+    },
+    {
+      "id": "mine-09",
+      "accountId": "acc-mine-09",
+      "stock": {},
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-mine-09",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "mine-09-prod",
+          "inputs": {},
+          "outputs": {
+            "ore": 3
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "mine-09-store",
+          "limits": {
+            "ore": 60
+          }
+        }
+      ]
+    },
+    {
+      "id": "mine-10",
+      "accountId": "acc-mine-10",
+      "stock": {},
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-mine-10",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "mine-10-prod",
+          "inputs": {},
+          "outputs": {
+            "ore": 3
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "mine-10-store",
+          "limits": {
+            "ore": 60
+          }
+        }
+      ]
+    },
+    {
+      "id": "mine-11",
+      "accountId": "acc-mine-11",
+      "stock": {},
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-mine-11",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "mine-11-prod",
+          "inputs": {},
+          "outputs": {
+            "ore": 3
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "mine-11-store",
+          "limits": {
+            "ore": 60
+          }
+        }
+      ]
+    },
+    {
+      "id": "mine-12",
+      "accountId": "acc-mine-12",
+      "stock": {},
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-mine-12",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "mine-12-prod",
+          "inputs": {},
+          "outputs": {
+            "ore": 3
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "mine-12-store",
+          "limits": {
+            "ore": 60
+          }
+        }
+      ]
+    },
+    {
+      "id": "mine-13",
+      "accountId": "acc-mine-13",
+      "stock": {},
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-mine-13",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "mine-13-prod",
+          "inputs": {},
+          "outputs": {
+            "ore": 3
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "mine-13-store",
+          "limits": {
+            "ore": 60
+          }
+        }
+      ]
+    },
+    {
+      "id": "mine-14",
+      "accountId": "acc-mine-14",
+      "stock": {},
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-mine-14",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "mine-14-prod",
+          "inputs": {},
+          "outputs": {
+            "ore": 3
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "mine-14-store",
+          "limits": {
+            "ore": 60
+          }
+        }
+      ]
+    },
+    {
+      "id": "mine-15",
+      "accountId": "acc-mine-15",
+      "stock": {},
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-mine-15",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "mine-15-prod",
+          "inputs": {},
+          "outputs": {
+            "ore": 3
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "mine-15-store",
+          "limits": {
+            "ore": 60
+          }
+        }
+      ]
+    },
+    {
+      "id": "mine-16",
+      "accountId": "acc-mine-16",
+      "stock": {},
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-mine-16",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "mine-16-prod",
+          "inputs": {},
+          "outputs": {
+            "ore": 3
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "mine-16-store",
+          "limits": {
+            "ore": 60
+          }
+        }
+      ]
+    },
+    {
+      "id": "mine-17",
+      "accountId": "acc-mine-17",
+      "stock": {},
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-mine-17",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "mine-17-prod",
+          "inputs": {},
+          "outputs": {
+            "ore": 3
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "mine-17-store",
+          "limits": {
+            "ore": 60
+          }
+        }
+      ]
+    },
+    {
+      "id": "mine-18",
+      "accountId": "acc-mine-18",
+      "stock": {},
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-mine-18",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "mine-18-prod",
+          "inputs": {},
+          "outputs": {
+            "ore": 3
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "mine-18-store",
+          "limits": {
+            "ore": 60
+          }
+        }
+      ]
+    },
+    {
+      "id": "mine-19",
+      "accountId": "acc-mine-19",
+      "stock": {},
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-mine-19",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "mine-19-prod",
+          "inputs": {},
+          "outputs": {
+            "ore": 3
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "mine-19-store",
+          "limits": {
+            "ore": 60
+          }
+        }
+      ]
+    },
+    {
+      "id": "mine-20",
+      "accountId": "acc-mine-20",
+      "stock": {},
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-mine-20",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "mine-20-prod",
+          "inputs": {},
+          "outputs": {
+            "ore": 3
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "mine-20-store",
+          "limits": {
+            "ore": 60
+          }
+        }
+      ]
+    },
+    {
+      "id": "mine-21",
+      "accountId": "acc-mine-21",
+      "stock": {},
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-mine-21",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "mine-21-prod",
+          "inputs": {},
+          "outputs": {
+            "ore": 3
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "mine-21-store",
+          "limits": {
+            "ore": 60
+          }
+        }
+      ]
+    },
+    {
+      "id": "mine-22",
+      "accountId": "acc-mine-22",
+      "stock": {},
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-mine-22",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "mine-22-prod",
+          "inputs": {},
+          "outputs": {
+            "ore": 3
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "mine-22-store",
+          "limits": {
+            "ore": 60
+          }
+        }
+      ]
+    },
+    {
+      "id": "smelter-01",
+      "accountId": "acc-smelter-01",
+      "stock": {
+        "ore": 60
+      },
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-smelter-01",
+          "power": 2
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "smelter-01-prod",
+          "inputs": {
+            "ore": 6
+          },
+          "outputs": {
+            "metal": 3
+          },
+          "powerPerTick": 2
+        },
+        {
+          "kind": "storage",
+          "id": "smelter-01-store",
+          "limits": {
+            "ore": 100,
+            "metal": 50
+          }
+        }
+      ]
+    },
+    {
+      "id": "smelter-02",
+      "accountId": "acc-smelter-02",
+      "stock": {
+        "ore": 60
+      },
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-smelter-02",
+          "power": 2
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "smelter-02-prod",
+          "inputs": {
+            "ore": 6
+          },
+          "outputs": {
+            "metal": 3
+          },
+          "powerPerTick": 2
+        },
+        {
+          "kind": "storage",
+          "id": "smelter-02-store",
+          "limits": {
+            "ore": 100,
+            "metal": 50
+          }
+        }
+      ]
+    },
+    {
+      "id": "smelter-03",
+      "accountId": "acc-smelter-03",
+      "stock": {
+        "ore": 60
+      },
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-smelter-03",
+          "power": 2
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "smelter-03-prod",
+          "inputs": {
+            "ore": 6
+          },
+          "outputs": {
+            "metal": 3
+          },
+          "powerPerTick": 2
+        },
+        {
+          "kind": "storage",
+          "id": "smelter-03-store",
+          "limits": {
+            "ore": 100,
+            "metal": 50
+          }
+        }
+      ]
+    },
+    {
+      "id": "smelter-04",
+      "accountId": "acc-smelter-04",
+      "stock": {
+        "ore": 60
+      },
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-smelter-04",
+          "power": 2
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "smelter-04-prod",
+          "inputs": {
+            "ore": 6
+          },
+          "outputs": {
+            "metal": 3
+          },
+          "powerPerTick": 2
+        },
+        {
+          "kind": "storage",
+          "id": "smelter-04-store",
+          "limits": {
+            "ore": 100,
+            "metal": 50
+          }
+        }
+      ]
+    },
+    {
+      "id": "smelter-05",
+      "accountId": "acc-smelter-05",
+      "stock": {
+        "ore": 60
+      },
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-smelter-05",
+          "power": 2
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "smelter-05-prod",
+          "inputs": {
+            "ore": 6
+          },
+          "outputs": {
+            "metal": 3
+          },
+          "powerPerTick": 2
+        },
+        {
+          "kind": "storage",
+          "id": "smelter-05-store",
+          "limits": {
+            "ore": 100,
+            "metal": 50
+          }
+        }
+      ]
+    },
+    {
+      "id": "smelter-06",
+      "accountId": "acc-smelter-06",
+      "stock": {
+        "ore": 60
+      },
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-smelter-06",
+          "power": 2
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "smelter-06-prod",
+          "inputs": {
+            "ore": 6
+          },
+          "outputs": {
+            "metal": 3
+          },
+          "powerPerTick": 2
+        },
+        {
+          "kind": "storage",
+          "id": "smelter-06-store",
+          "limits": {
+            "ore": 100,
+            "metal": 50
+          }
+        }
+      ]
+    },
+    {
+      "id": "smelter-07",
+      "accountId": "acc-smelter-07",
+      "stock": {
+        "ore": 60
+      },
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-smelter-07",
+          "power": 2
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "smelter-07-prod",
+          "inputs": {
+            "ore": 6
+          },
+          "outputs": {
+            "metal": 3
+          },
+          "powerPerTick": 2
+        },
+        {
+          "kind": "storage",
+          "id": "smelter-07-store",
+          "limits": {
+            "ore": 100,
+            "metal": 50
+          }
+        }
+      ]
+    },
+    {
+      "id": "smelter-08",
+      "accountId": "acc-smelter-08",
+      "stock": {
+        "ore": 30
+      },
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-smelter-08",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "smelter-08-prod",
+          "inputs": {
+            "ore": 3
+          },
+          "outputs": {
+            "metal": 1
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "smelter-08-store",
+          "limits": {
+            "ore": 100,
+            "metal": 50
+          }
+        }
+      ]
+    },
+    {
+      "id": "smelter-09",
+      "accountId": "acc-smelter-09",
+      "stock": {
+        "ore": 30
+      },
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-smelter-09",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "smelter-09-prod",
+          "inputs": {
+            "ore": 3
+          },
+          "outputs": {
+            "metal": 1
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "smelter-09-store",
+          "limits": {
+            "ore": 100,
+            "metal": 50
+          }
+        }
+      ]
+    },
+    {
+      "id": "smelter-10",
+      "accountId": "acc-smelter-10",
+      "stock": {
+        "ore": 30
+      },
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-smelter-10",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "smelter-10-prod",
+          "inputs": {
+            "ore": 3
+          },
+          "outputs": {
+            "metal": 1
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "smelter-10-store",
+          "limits": {
+            "ore": 100,
+            "metal": 50
+          }
+        }
+      ]
+    },
+    {
+      "id": "smelter-11",
+      "accountId": "acc-smelter-11",
+      "stock": {
+        "ore": 30
+      },
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-smelter-11",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "smelter-11-prod",
+          "inputs": {
+            "ore": 3
+          },
+          "outputs": {
+            "metal": 1
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "smelter-11-store",
+          "limits": {
+            "ore": 100,
+            "metal": 50
+          }
+        }
+      ]
+    },
+    {
+      "id": "smelter-12",
+      "accountId": "acc-smelter-12",
+      "stock": {
+        "ore": 30
+      },
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-smelter-12",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "smelter-12-prod",
+          "inputs": {
+            "ore": 3
+          },
+          "outputs": {
+            "metal": 1
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "smelter-12-store",
+          "limits": {
+            "ore": 100,
+            "metal": 50
+          }
+        }
+      ]
+    },
+    {
+      "id": "smelter-13",
+      "accountId": "acc-smelter-13",
+      "stock": {
+        "ore": 30
+      },
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-smelter-13",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "smelter-13-prod",
+          "inputs": {
+            "ore": 3
+          },
+          "outputs": {
+            "metal": 1
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "smelter-13-store",
+          "limits": {
+            "ore": 100,
+            "metal": 50
+          }
+        }
+      ]
+    },
+    {
+      "id": "smelter-14",
+      "accountId": "acc-smelter-14",
+      "stock": {
+        "ore": 30
+      },
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-smelter-14",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "smelter-14-prod",
+          "inputs": {
+            "ore": 3
+          },
+          "outputs": {
+            "metal": 1
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "smelter-14-store",
+          "limits": {
+            "ore": 100,
+            "metal": 50
+          }
+        }
+      ]
+    },
+    {
+      "id": "smelter-15",
+      "accountId": "acc-smelter-15",
+      "stock": {
+        "ore": 30
+      },
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-smelter-15",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "smelter-15-prod",
+          "inputs": {
+            "ore": 3
+          },
+          "outputs": {
+            "metal": 1
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "smelter-15-store",
+          "limits": {
+            "ore": 100,
+            "metal": 50
+          }
+        }
+      ]
+    },
+    {
+      "id": "factory-01",
+      "accountId": "acc-factory-01",
+      "stock": {
+        "metal": 30
+      },
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-factory-01",
+          "power": 2
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "factory-01-prod",
+          "inputs": {
+            "metal": 3
+          },
+          "outputs": {
+            "parts": 3
+          },
+          "powerPerTick": 2
+        },
+        {
+          "kind": "storage",
+          "id": "factory-01-store",
+          "limits": {
+            "metal": 60,
+            "parts": 60
+          }
+        }
+      ],
+      "policy": {
+        "goods": [
+          {
+            "good": "parts",
+            "sellAbove": 25,
+            "reserve": 25
+          }
+        ]
+      }
+    },
+    {
+      "id": "factory-02",
+      "accountId": "acc-factory-02",
+      "stock": {
+        "metal": 30
+      },
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-factory-02",
+          "power": 2
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "factory-02-prod",
+          "inputs": {
+            "metal": 3
+          },
+          "outputs": {
+            "parts": 3
+          },
+          "powerPerTick": 2
+        },
+        {
+          "kind": "storage",
+          "id": "factory-02-store",
+          "limits": {
+            "metal": 60,
+            "parts": 60
+          }
+        }
+      ],
+      "policy": {
+        "goods": [
+          {
+            "good": "parts",
+            "sellAbove": 25,
+            "reserve": 25
+          }
+        ]
+      }
+    },
+    {
+      "id": "factory-03",
+      "accountId": "acc-factory-03",
+      "stock": {
+        "metal": 30
+      },
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-factory-03",
+          "power": 2
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "factory-03-prod",
+          "inputs": {
+            "metal": 3
+          },
+          "outputs": {
+            "parts": 3
+          },
+          "powerPerTick": 2
+        },
+        {
+          "kind": "storage",
+          "id": "factory-03-store",
+          "limits": {
+            "metal": 60,
+            "parts": 60
+          }
+        }
+      ],
+      "policy": {
+        "goods": [
+          {
+            "good": "parts",
+            "sellAbove": 25,
+            "reserve": 25
+          }
+        ]
+      }
+    },
+    {
+      "id": "factory-04",
+      "accountId": "acc-factory-04",
+      "stock": {
+        "metal": 30
+      },
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-factory-04",
+          "power": 2
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "factory-04-prod",
+          "inputs": {
+            "metal": 3
+          },
+          "outputs": {
+            "parts": 3
+          },
+          "powerPerTick": 2
+        },
+        {
+          "kind": "storage",
+          "id": "factory-04-store",
+          "limits": {
+            "metal": 60,
+            "parts": 60
+          }
+        }
+      ],
+      "policy": {
+        "goods": [
+          {
+            "good": "parts",
+            "sellAbove": 25,
+            "reserve": 25
+          }
+        ]
+      }
+    },
+    {
+      "id": "factory-05",
+      "accountId": "acc-factory-05",
+      "stock": {
+        "metal": 30
+      },
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-factory-05",
+          "power": 2
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "factory-05-prod",
+          "inputs": {
+            "metal": 3
+          },
+          "outputs": {
+            "parts": 3
+          },
+          "powerPerTick": 2
+        },
+        {
+          "kind": "storage",
+          "id": "factory-05-store",
+          "limits": {
+            "metal": 60,
+            "parts": 60
+          }
+        }
+      ],
+      "policy": {
+        "goods": [
+          {
+            "good": "parts",
+            "sellAbove": 25,
+            "reserve": 25
+          }
+        ]
+      }
+    },
+    {
+      "id": "factory-06",
+      "accountId": "acc-factory-06",
+      "stock": {
+        "metal": 30
+      },
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-factory-06",
+          "power": 2
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "factory-06-prod",
+          "inputs": {
+            "metal": 3
+          },
+          "outputs": {
+            "parts": 3
+          },
+          "powerPerTick": 2
+        },
+        {
+          "kind": "storage",
+          "id": "factory-06-store",
+          "limits": {
+            "metal": 60,
+            "parts": 60
+          }
+        }
+      ],
+      "policy": {
+        "goods": [
+          {
+            "good": "parts",
+            "sellAbove": 25,
+            "reserve": 25
+          }
+        ]
+      }
+    },
+    {
+      "id": "factory-07",
+      "accountId": "acc-factory-07",
+      "stock": {
+        "metal": 30
+      },
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-factory-07",
+          "power": 2
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "factory-07-prod",
+          "inputs": {
+            "metal": 3
+          },
+          "outputs": {
+            "parts": 3
+          },
+          "powerPerTick": 2
+        },
+        {
+          "kind": "storage",
+          "id": "factory-07-store",
+          "limits": {
+            "metal": 60,
+            "parts": 60
+          }
+        }
+      ],
+      "policy": {
+        "goods": [
+          {
+            "good": "parts",
+            "sellAbove": 25,
+            "reserve": 25
+          }
+        ]
+      }
+    },
+    {
+      "id": "factory-08",
+      "accountId": "acc-factory-08",
+      "stock": {
+        "metal": 20
+      },
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-factory-08",
+          "power": 2
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "factory-08-prod",
+          "inputs": {
+            "metal": 2
+          },
+          "outputs": {
+            "parts": 2
+          },
+          "powerPerTick": 2
+        },
+        {
+          "kind": "storage",
+          "id": "factory-08-store",
+          "limits": {
+            "metal": 60,
+            "parts": 60
+          }
+        }
+      ],
+      "policy": {
+        "goods": [
+          {
+            "good": "parts",
+            "sellAbove": 16,
+            "reserve": 16
+          }
+        ]
+      }
+    },
+    {
+      "id": "factory-09",
+      "accountId": "acc-factory-09",
+      "stock": {
+        "metal": 20
+      },
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-factory-09",
+          "power": 2
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "factory-09-prod",
+          "inputs": {
+            "metal": 2
+          },
+          "outputs": {
+            "parts": 2
+          },
+          "powerPerTick": 2
+        },
+        {
+          "kind": "storage",
+          "id": "factory-09-store",
+          "limits": {
+            "metal": 60,
+            "parts": 60
+          }
+        }
+      ],
+      "policy": {
+        "goods": [
+          {
+            "good": "parts",
+            "sellAbove": 16,
+            "reserve": 16
+          }
+        ]
+      }
+    },
+    {
+      "id": "factory-10",
+      "accountId": "acc-factory-10",
+      "stock": {
+        "metal": 20
+      },
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-factory-10",
+          "power": 2
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "factory-10-prod",
+          "inputs": {
+            "metal": 2
+          },
+          "outputs": {
+            "parts": 2
+          },
+          "powerPerTick": 2
+        },
+        {
+          "kind": "storage",
+          "id": "factory-10-store",
+          "limits": {
+            "metal": 60,
+            "parts": 60
+          }
+        }
+      ],
+      "policy": {
+        "goods": [
+          {
+            "good": "parts",
+            "sellAbove": 16,
+            "reserve": 16
+          }
+        ]
+      }
+    },
+    {
+      "id": "factory-11",
+      "accountId": "acc-factory-11",
+      "stock": {
+        "metal": 10
+      },
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-factory-11",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "factory-11-prod",
+          "inputs": {
+            "metal": 1
+          },
+          "outputs": {
+            "parts": 1
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "factory-11-store",
+          "limits": {
+            "metal": 60,
+            "parts": 60
+          }
+        }
+      ],
+      "policy": {
+        "goods": [
+          {
+            "good": "parts",
+            "sellAbove": 8,
+            "reserve": 7
+          }
+        ]
+      }
+    },
+    {
+      "id": "factory-12",
+      "accountId": "acc-factory-12",
+      "stock": {
+        "metal": 10
+      },
+      "sources": [
+        {
+          "kind": "solar",
+          "id": "sol-factory-12",
+          "power": 1
+        }
+      ],
+      "modules": [
+        {
+          "kind": "production",
+          "id": "factory-12-prod",
+          "inputs": {
+            "metal": 1
+          },
+          "outputs": {
+            "parts": 1
+          },
+          "powerPerTick": 1
+        },
+        {
+          "kind": "storage",
+          "id": "factory-12-store",
+          "limits": {
+            "metal": 60,
+            "parts": 60
+          }
+        }
+      ],
+      "policy": {
+        "goods": [
+          {
+            "good": "parts",
+            "sellAbove": 8,
+            "reserve": 7
+          }
+        ]
+      }
+    },
+    {
+      "id": "consumer",
+      "accountId": "acc-consumer",
+      "stock": {},
+      "modules": [],
+      "policy": {
+        "goods": [
+          {
+            "good": "parts",
+            "buyUpTo": 10000000
+          }
+        ]
+      }
+    }
+  ],
+  "sinks": {
+    "taxRateBp": 200,
+    "upkeepPerTick": 5,
+    "energyPricePerUnit": 1
+  },
+  "contracts": [
+    {
+      "from": "mine-01",
+      "to": "smelter-01",
+      "good": "ore",
+      "quantityPerPeriod": 30,
+      "pricePerUnit": 1000,
+      "periodTicks": 10
+    },
+    {
+      "from": "mine-02",
+      "to": "smelter-01",
+      "good": "ore",
+      "quantityPerPeriod": 30,
+      "pricePerUnit": 1000,
+      "periodTicks": 10
+    },
+    {
+      "from": "mine-03",
+      "to": "smelter-02",
+      "good": "ore",
+      "quantityPerPeriod": 30,
+      "pricePerUnit": 1000,
+      "periodTicks": 10
+    },
+    {
+      "from": "mine-04",
+      "to": "smelter-02",
+      "good": "ore",
+      "quantityPerPeriod": 30,
+      "pricePerUnit": 1000,
+      "periodTicks": 10
+    },
+    {
+      "from": "mine-05",
+      "to": "smelter-03",
+      "good": "ore",
+      "quantityPerPeriod": 30,
+      "pricePerUnit": 1000,
+      "periodTicks": 10
+    },
+    {
+      "from": "mine-06",
+      "to": "smelter-03",
+      "good": "ore",
+      "quantityPerPeriod": 30,
+      "pricePerUnit": 1000,
+      "periodTicks": 10
+    },
+    {
+      "from": "mine-07",
+      "to": "smelter-04",
+      "good": "ore",
+      "quantityPerPeriod": 30,
+      "pricePerUnit": 1000,
+      "periodTicks": 10
+    },
+    {
+      "from": "mine-08",
+      "to": "smelter-04",
+      "good": "ore",
+      "quantityPerPeriod": 30,
+      "pricePerUnit": 1000,
+      "periodTicks": 10
+    },
+    {
+      "from": "mine-09",
+      "to": "smelter-05",
+      "good": "ore",
+      "quantityPerPeriod": 30,
+      "pricePerUnit": 1000,
+      "periodTicks": 10
+    },
+    {
+      "from": "mine-10",
+      "to": "smelter-05",
+      "good": "ore",
+      "quantityPerPeriod": 30,
+      "pricePerUnit": 1000,
+      "periodTicks": 10
+    },
+    {
+      "from": "mine-11",
+      "to": "smelter-06",
+      "good": "ore",
+      "quantityPerPeriod": 30,
+      "pricePerUnit": 1000,
+      "periodTicks": 10
+    },
+    {
+      "from": "mine-12",
+      "to": "smelter-06",
+      "good": "ore",
+      "quantityPerPeriod": 30,
+      "pricePerUnit": 1000,
+      "periodTicks": 10
+    },
+    {
+      "from": "mine-13",
+      "to": "smelter-07",
+      "good": "ore",
+      "quantityPerPeriod": 30,
+      "pricePerUnit": 1000,
+      "periodTicks": 10
+    },
+    {
+      "from": "mine-14",
+      "to": "smelter-07",
+      "good": "ore",
+      "quantityPerPeriod": 30,
+      "pricePerUnit": 1000,
+      "periodTicks": 10
+    },
+    {
+      "from": "mine-15",
+      "to": "smelter-08",
+      "good": "ore",
+      "quantityPerPeriod": 30,
+      "pricePerUnit": 1000,
+      "periodTicks": 10
+    },
+    {
+      "from": "mine-16",
+      "to": "smelter-09",
+      "good": "ore",
+      "quantityPerPeriod": 30,
+      "pricePerUnit": 1000,
+      "periodTicks": 10
+    },
+    {
+      "from": "mine-17",
+      "to": "smelter-10",
+      "good": "ore",
+      "quantityPerPeriod": 30,
+      "pricePerUnit": 1000,
+      "periodTicks": 10
+    },
+    {
+      "from": "mine-18",
+      "to": "smelter-11",
+      "good": "ore",
+      "quantityPerPeriod": 30,
+      "pricePerUnit": 1000,
+      "periodTicks": 10
+    },
+    {
+      "from": "mine-19",
+      "to": "smelter-12",
+      "good": "ore",
+      "quantityPerPeriod": 30,
+      "pricePerUnit": 1000,
+      "periodTicks": 10
+    },
+    {
+      "from": "mine-20",
+      "to": "smelter-13",
+      "good": "ore",
+      "quantityPerPeriod": 30,
+      "pricePerUnit": 1000,
+      "periodTicks": 10
+    },
+    {
+      "from": "mine-21",
+      "to": "smelter-14",
+      "good": "ore",
+      "quantityPerPeriod": 30,
+      "pricePerUnit": 1000,
+      "periodTicks": 10
+    },
+    {
+      "from": "mine-22",
+      "to": "smelter-15",
+      "good": "ore",
+      "quantityPerPeriod": 30,
+      "pricePerUnit": 1000,
+      "periodTicks": 10
+    },
+    {
+      "from": "smelter-01",
+      "to": "factory-01",
+      "good": "metal",
+      "quantityPerPeriod": 30,
+      "pricePerUnit": 2000,
+      "periodTicks": 10
+    },
+    {
+      "from": "smelter-02",
+      "to": "factory-02",
+      "good": "metal",
+      "quantityPerPeriod": 30,
+      "pricePerUnit": 2000,
+      "periodTicks": 10
+    },
+    {
+      "from": "smelter-03",
+      "to": "factory-03",
+      "good": "metal",
+      "quantityPerPeriod": 30,
+      "pricePerUnit": 2000,
+      "periodTicks": 10
+    },
+    {
+      "from": "smelter-04",
+      "to": "factory-04",
+      "good": "metal",
+      "quantityPerPeriod": 30,
+      "pricePerUnit": 2000,
+      "periodTicks": 10
+    },
+    {
+      "from": "smelter-05",
+      "to": "factory-05",
+      "good": "metal",
+      "quantityPerPeriod": 30,
+      "pricePerUnit": 2000,
+      "periodTicks": 10
+    },
+    {
+      "from": "smelter-06",
+      "to": "factory-06",
+      "good": "metal",
+      "quantityPerPeriod": 30,
+      "pricePerUnit": 2000,
+      "periodTicks": 10
+    },
+    {
+      "from": "smelter-07",
+      "to": "factory-07",
+      "good": "metal",
+      "quantityPerPeriod": 30,
+      "pricePerUnit": 2000,
+      "periodTicks": 10
+    },
+    {
+      "from": "smelter-08",
+      "to": "factory-08",
+      "good": "metal",
+      "quantityPerPeriod": 10,
+      "pricePerUnit": 2000,
+      "periodTicks": 10
+    },
+    {
+      "from": "smelter-09",
+      "to": "factory-08",
+      "good": "metal",
+      "quantityPerPeriod": 10,
+      "pricePerUnit": 2000,
+      "periodTicks": 10
+    },
+    {
+      "from": "smelter-10",
+      "to": "factory-09",
+      "good": "metal",
+      "quantityPerPeriod": 10,
+      "pricePerUnit": 2000,
+      "periodTicks": 10
+    },
+    {
+      "from": "smelter-11",
+      "to": "factory-09",
+      "good": "metal",
+      "quantityPerPeriod": 10,
+      "pricePerUnit": 2000,
+      "periodTicks": 10
+    },
+    {
+      "from": "smelter-12",
+      "to": "factory-10",
+      "good": "metal",
+      "quantityPerPeriod": 10,
+      "pricePerUnit": 2000,
+      "periodTicks": 10
+    },
+    {
+      "from": "smelter-13",
+      "to": "factory-10",
+      "good": "metal",
+      "quantityPerPeriod": 10,
+      "pricePerUnit": 2000,
+      "periodTicks": 10
+    },
+    {
+      "from": "smelter-14",
+      "to": "factory-11",
+      "good": "metal",
+      "quantityPerPeriod": 10,
+      "pricePerUnit": 2000,
+      "periodTicks": 10
+    },
+    {
+      "from": "smelter-15",
+      "to": "factory-12",
+      "good": "metal",
+      "quantityPerPeriod": 10,
+      "pricePerUnit": 2000,
+      "periodTicks": 10
+    },
+    {
+      "from": "factory-01",
+      "to": "consumer",
+      "good": "parts",
+      "quantityPerPeriod": 28,
+      "pricePerUnit": 6000,
+      "periodTicks": 10
+    },
+    {
+      "from": "factory-02",
+      "to": "consumer",
+      "good": "parts",
+      "quantityPerPeriod": 28,
+      "pricePerUnit": 6000,
+      "periodTicks": 10
+    },
+    {
+      "from": "factory-03",
+      "to": "consumer",
+      "good": "parts",
+      "quantityPerPeriod": 28,
+      "pricePerUnit": 6000,
+      "periodTicks": 10
+    },
+    {
+      "from": "factory-04",
+      "to": "consumer",
+      "good": "parts",
+      "quantityPerPeriod": 28,
+      "pricePerUnit": 6000,
+      "periodTicks": 10
+    },
+    {
+      "from": "factory-05",
+      "to": "consumer",
+      "good": "parts",
+      "quantityPerPeriod": 28,
+      "pricePerUnit": 6000,
+      "periodTicks": 10
+    },
+    {
+      "from": "factory-06",
+      "to": "consumer",
+      "good": "parts",
+      "quantityPerPeriod": 28,
+      "pricePerUnit": 6000,
+      "periodTicks": 10
+    },
+    {
+      "from": "factory-07",
+      "to": "consumer",
+      "good": "parts",
+      "quantityPerPeriod": 28,
+      "pricePerUnit": 6000,
+      "periodTicks": 10
+    },
+    {
+      "from": "factory-08",
+      "to": "consumer",
+      "good": "parts",
+      "quantityPerPeriod": 18,
+      "pricePerUnit": 6000,
+      "periodTicks": 10
+    },
+    {
+      "from": "factory-09",
+      "to": "consumer",
+      "good": "parts",
+      "quantityPerPeriod": 18,
+      "pricePerUnit": 6000,
+      "periodTicks": 10
+    },
+    {
+      "from": "factory-10",
+      "to": "consumer",
+      "good": "parts",
+      "quantityPerPeriod": 18,
+      "pricePerUnit": 6000,
+      "periodTicks": 10
+    },
+    {
+      "from": "factory-11",
+      "to": "consumer",
+      "good": "parts",
+      "quantityPerPeriod": 8,
+      "pricePerUnit": 6000,
+      "periodTicks": 10
+    },
+    {
+      "from": "factory-12",
+      "to": "consumer",
+      "good": "parts",
+      "quantityPerPeriod": 8,
+      "pricePerUnit": 6000,
+      "periodTicks": 10
+    },
+    {
+      "from": "mine-01",
+      "to": "smelter-02",
+      "good": "ore",
+      "quantityPerPeriod": 6,
+      "pricePerUnit": 1000,
+      "periodTicks": 10
+    }
+  ]
+}

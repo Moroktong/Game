@@ -4,7 +4,8 @@
  * Вычисляется из книги проводок и текущего состояния предприятия.
  * Не меняет входные данные. Функции чистые и детерминированные.
  */
-import { balance, recentPostings, type Ledger, type PostingReason } from './ledger';
+import { balance, type Ledger, type PostingReason, POSTING_REASONS } from './ledger';
+import { aggregateTotals } from './aggregates';
 import { stockOf, storageLimit, type Enterprise, type ProductionModule } from './enterprise';
 import { drawPower, grantPower, type EnergySource, type PowerRequest, type Stock } from './energy';
 import { compareId } from './energy';
@@ -88,32 +89,15 @@ function computeFinancials(
   fromTick: number,
   toTick: number,
 ): Financials {
-  const postings = recentPostings(ledger, ledger.postings); // все проводки из журнала
-  const incomeByReason: Record<PostingReason, number> = {} as Record<PostingReason, number>;
-  const expenseByReason: Record<PostingReason, number> = {} as Record<PostingReason, number>;
+  const { incomeByReason, expenseByReason } = aggregateTotals(
+    ledger.aggregates,
+    accountId,
+    fromTick,
+    toTick,
+    POSTING_REASONS,
+  );
+
   const byReason: Record<string, number> = {};
-
-  // Инициализируем нулями все известные причины
-  for (const reason of ['emission', 'trade_buy', 'trade_sell', 'trade_fee', 'tax', 'upkeep', 'market_pay', 'contract_pay', 'energy_pay'] as PostingReason[]) {
-    incomeByReason[reason] = 0;
-    expenseByReason[reason] = 0;
-  }
-
-  for (const posting of postings) {
-    if (posting.tick < fromTick || posting.tick >= toTick) continue;
-    if (posting.from !== accountId && posting.to !== accountId) continue;
-
-    const reason = posting.reason;
-    const amount = posting.amount;
-
-    if (posting.to === accountId) {
-      // Деньги пришли на счёт предприятия — доход
-      incomeByReason[reason] = (incomeByReason[reason] ?? 0) + amount;
-    } else if (posting.from === accountId) {
-      // Деньги ушли со счёта предприятия — расход
-      expenseByReason[reason] = (expenseByReason[reason] ?? 0) + amount;
-    }
-  }
 
   // Считаем profit и byReason (только "прочие")
   let totalIncome = 0;

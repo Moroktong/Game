@@ -1,0 +1,943 @@
+# Decision Log
+
+Process: legacy/docs/PROCESS.md
+
+Format: decision — why — what was rejected.
+
+The docs in the repository root are the source of truth; `legacy/` is a read-only archive.
+
+## 1. A clean core with no environment
+
+**Decision.** In `src/core` DOM, `Date.now`, `new Date`, `Math.random`, timers, `process` and file
+APIs are forbidden. The ban is enforced by a test that reads the core sources with regular
+expressions.
+
+**Why.** Determinism cannot be maintained "on one's honour": a single `Math.random` or `Date.now`
+in a formula breaks reproducibility and headless runs. A test over the sources catches a violation
+before CI has time to assemble the build.
+
+**Rejected alternatives.** ESLint rules with a restricted-globals plugin — a workable option, but it
+needs a separate config and one more dependency; the test is simpler and does not depend on the
+linter version.
+
+## 2. State and randomness in a single world object
+
+**Decision.** `World` contains `rng: { state }`. All `step` functions mutate the world in place.
+
+**Why.** The generator state is simulation state just like a price or a stock; keeping it
+separately creates a second source of truth that is easy to "lose" on save or rollback. In-place
+mutation gives 10 000 steps without allocations and makes the equivalence of `run(w, 100)` and
+100×`step` obvious.
+
+**Rejected alternatives.** Immutable world updates (a new copy on every step) — predictable, but
+expensive on long runs, and there is no gain in the skeleton.
+
+> **Status (2026-12-12, architect).** Temporary exception for the prototype (src/prototype) until the prototype-out task. Canon (CONCEPT §14.2): randomness from the seed, the entity id and the tick; a shared generator in new mechanics is forbidden, do not use the world rng.
+
+## 3. mulberry32 as the only PRNG
+
+**Decision.** Our own mulberry32 in `src/core/rng.ts`, the state is 32 bits.
+
+**Why.** Compact, fast, easy to fold into a hash, pulls in no dependencies and has no hidden state
+outside the world. The stream quality is sufficient for simulating prices.
+
+**Rejected alternatives.** `seedrandom` / `xoshiro` — an extra dependency and/or state of 128+ bits
+that has to be serialized.
+
+> **Status (2026-12-12, architect).** Temporary exception for the prototype (src/prototype) until the prototype-out task. Canon (CONCEPT §14.2): randomness from the seed, the entity id and the tick; a shared generator in new mechanics is forbidden, do not use the world rng.
+
+## 4. FNV-1a 32 bits over UTF-16 code units
+
+**Decision.** The hash is computed over the code units of the string, not over UTF-8 bytes.
+
+**Why.** The report must not depend on the encoding or on the presence of `TextEncoder` in the
+environment. For comparing runs 32 bits are enough; collisions in tests do not get in the way
+because `tick` is compared as well.
+
+**Rejected alternatives.** SHA-256 via WebCrypto — asynchrony in the pure core and uneven
+availability across environments.
+
+## 5. Rounding when serializing state
+
+**Decision.** Numbers in `canonicalState` are rounded to 6 decimal places.
+
+**Why.** `Math.pow` and transcendental functions can in theory produce results that differ by one
+ulp across engines; rounding removes that risk without affecting the game.
+
+**Rejected alternatives.** Rounding in the model itself — it affects the balance and makes the
+formulas less honest.
+
+## 6. 1 tick = 1 hour, a date without a system clock
+
+**Decision.** `startEpochDay` (days since 1970-01-01) + `tick / hoursPerDay`, Hinnant's algorithm
+for converting days to the calendar.
+
+**Why.** The game date is part of the state, not the result of `new Date()`; otherwise saving and
+reproducing a run would depend on the machine.
+
+## 7. Scenarios in `data/`, not in code
+
+**Decision.** All balance numbers live in `data/scenarios/base.json`; the core takes `Scenario` as
+input and does not import JSON.
+
+**Why.** Balancing should not require edits to TypeScript, and the core stays clean: it neither
+imports data nor knows anything about the file format. The headless runner reads the JSON itself,
+and the page gets the same JSON through Vite.
+
+## 8. Headless runner as a separate tsc build
+
+**Decision.** `src/sim/cli.ts` is compiled into `dist-sim/` (CommonJS) and run with `node`.
+Script: `npm run sim -- --seed 42 --ticks 10000 --scenario base`.
+
+**Why.** No extra dependencies such as `tsx` or `ts-node`: the compiler is already there, and the
+report is written with plain `node:fs`.
+
+**Rejected alternatives.** Running TS directly via `node --experimental-strip-types` — depends on
+the Node version and portability is worse; `tsx` — one more package in the lockfile.
+
+## 9. Preact + our own rAF loop
+
+**Decision.** The adapter `src/ui/engine.ts` holds the world, accumulates real time and calls
+`step` as many times as game hours have passed at the current speed; the UI re-renders on
+notification.
+
+**Why.** That way the UI cannot drift away from the core and does not hold game state. Limits: no
+more than 600 ticks per frame (protection against a giant `dt` after the tab is collapsed) and `dt`
+no more than 250 ms.
+
+**Rejected alternatives.** `setInterval` per speed — it drifts and accumulates error when
+background tabs are throttled.
+
+## 10. GitHub Pages via Actions
+
+**Decision.** One workflow: on push/PR — `npm ci`, `npm test`, `npm run build`; on push to `main` —
+publishing `dist` via `actions/upload-pages-artifact` + `actions/deploy-pages`. `base: '/Game/'` in
+the Vite config.
+
+**Why.** The same artifact is tested and published; there is no `gh-pages` branch to keep in sync.
+
+**Limitation.** Publishing requires that "GitHub Actions" be selected as the source in the
+repository's Pages settings. Without it the `deploy` job fails at the deploy step (the build and the
+tests stay green).
+
+## 11. Price from flows, not from stock
+
+**Decision (prototype, src/prototype).** The target price is computed from the ratio of flows over
+an hour: `target = basePrice * (1 / ratio) ^ elasticity`, where
+`ratio = clamp((production + delivered) / demand, 0.25, 4)`. The `referenceStockRatio` field was
+removed from tuning and the scenario.
+
+**Why.** The first version computed the price from the instantaneous stock
+(`basePrice * (referenceStock / stock) ^ elasticity`). On a 10 000 hour run this pushed into the
+`maxPriceFactor` ceiling: the warehouses of deficit ports are almost empty, because batches are
+brought in rarely and consumed in the same hour. Stock as a deficit metric is noisy in such a model
+and does not reflect the real shortage, and the price "sticks" to the boundaries. Flows (what was
+produced and delivered in an hour versus what was eaten in an hour) are more stable: they show
+directly whether demand is covered, and the arrival of a ship is visible in the price of the next
+hour.
+
+**Rejected alternatives.** Smoothing the stock (an EMA over the warehouse) — the same defect, only
+slower; a price derived from the queue of unmet demand — more complex and duplicates
+`unmetLastTick`.
+
+> **Scope limit.** This is the prototype rule. The stage 2 core price is per legacy/docs/mechanics/stage2-core.md, decision 4: (demand−supply)/max(demand,supply,1), adjustRateBp, floor/cap, integer arithmetic.
+
+## 12. step(world) mutates the world for speed
+
+**Decision.** `step(world)` changes the world passed in, in place, and returns the same object. In
+spec 00 the step was formulated as "a function returning a new state"; the mutating variant was
+chosen here, and this difference is recorded explicitly.
+
+**Why.** A run of 10 000 ticks and a per-frame call from the UI both go without copying the state:
+no allocations per hour and no risk of desynchronizing a copy from the original. The equivalence of
+`run(w, n)` and n×`step(w)` remains obvious.
+
+**Rejected alternatives.** Immutable updates (a new copy of the world on every step) — predictable,
+but expensive on long runs, and there is no gain in the skeleton.
+
+## 13. Money is integer, in hundredths of a credit
+
+**Decision.** All amounts in the ledger are integers in hundredths: 100 = 1.00 cr. The prototype's
+fractional prices are rounded to an integer at the moment of posting.
+
+**Why.** Floating point arithmetic accumulates error: 0.1 + 0.2 ≠ 0.3, and the invariant "the sum
+of balances is 0" stops being exact. Integer amounts give an exact invariant, a reproducible hash
+and identical reports on different machines.
+
+**Rejected alternatives.** Float plus a tolerance in comparisons — a tolerance hides errors in
+postings and makes the invariant check non-strict.
+
+## 14. mint is the only account allowed to go negative
+
+**Decision.** A negative balance is allowed only on the `mint` account; any other account rejects a
+posting that would take it below zero: `post` returns `false`, balances do not change, and
+`rejectedPostings` grows.
+
+**Why.** A negative `mint` is exactly the money issued, and it must be visible as the ledger's debt.
+A negative game account would mean money out of nowhere: a deal nobody paid for. Refusing instead
+of auto-lending makes such places visible in the report.
+
+**Rejected alternatives.** A credit line for markets and the player — that is a new mechanic and is
+not part of this task.
+
+## 15. Lockfile without `integrity` — the workflow exists, there were no runs
+
+**Decision.** `package-lock.json` in the repository is minified and contains no `resolved` /
+`integrity`. The workflow `.github/workflows/lockfile.yml` (01bfc) prepares the regeneration, but
+the file was not touched in this task.
+
+**Why.** The lockfile was generated in a sandbox without access to package mirrors, and CI (`npm
+ci`) is already green on it. Regeneration is a separate manual run.
+
+**State.** `lockfile.yml` exists but has never been run: its only trigger is `workflow_dispatch`. It
+creates the branch `lockfile-regen-N` (`N` = `run_number`) and pushes a single `package-lock.json`
+there without a PR. `package-lock.json` in `main` still has no `integrity`.
+
+**TODO.** Run `lockfile.yml` manually, take the `lockfile-regen-N` branch into a PR.
+
+## 16. Layers and performance
+
+Rules for new mechanics. In task 01a they are only recorded; the code was not rewritten to follow
+them.
+
+1. **A mechanic is a separate module.** Every mechanic has its own state and its own data.
+   Dependencies go only downwards: a lower layer knows nothing about the upper ones. Layers
+   communicate through commands, events and postings; there are no direct calls between neighbouring
+   mechanics.
+2. **A layer is switched on by the scenario.** Any layer can be switched on and off in the scenario.
+3. **Flat state.** Entities are stored in arrays indexed by a numeric id, not in an object graph.
+4. **No allocations in `step`.** The hot loop does not create objects and arrays on every tick;
+   buffers are allocated in advance.
+5. **Money in `number`.** Amounts are integers in hundredths; we do not use `BigInt`.
+6. **Heavy mechanics once per N ticks.** We do not compute them every tick.
+7. **`stateHash` once per N ticks or at the end of the run.**
+8. **The postings log is bounded.** The full log is folded into aggregates.
+
+Speed baseline (GitHub Actions, prototype-market, seed 42, 10000 ticks): median 605914 ticks/s,
+0.0017 ms per tick. The prototype barely computes anything; the number is a reference point, not a
+measurement.
+
+## 17. Enterprises, energy, scale
+
+1. **Enterprise.** One entity instead of a station and a ship. A set of modules (production,
+   warehouse, engine, weapons) plus a list of ships (which may be empty). An analogue of a county in
+   CK2: a company is a lord, a holding above companies is a duke. Power through share holdings and
+   offices, without character traits.
+2. **Station.** One station = one enterprise. Capital-intensive, expensive even in the minimal
+   configuration. A station is an enterprise with a "station hull" module. A fleet enterprise is an
+   enterprise without it. There are no separate "station" and "fleet" types.
+3. **Ships.** A sub-record inside an enterprise (hull, modules, its own power budget). Shared by the
+   enterprise: money, warehouse, shares. Losing a ship removes the sub-record; the enterprise
+   remains. A station may have assigned ships.
+4. **Open question (stage 3).** Transport between own stations within one enterprise is free;
+   between different ones it goes through a contract and a posting. A rule is needed for what counts
+   as "own".
+5. **Energy.** An enterprise has a power budget; the engine, workshop, weapons and shields draw from
+   it. When there is a shortage everything works proportionally worse. Three sources: (1) an
+   autonomous reactor: everywhere, expensive, mobile; (2) solar: cheap, depends on the star's
+   luminosity and distance; (3) import by laser from another station: fast, power by contract,
+   payment by posting. At stage 2 only the reactor and solar, with fixed power. Distances and import
+   at stage 3. Verify by runs that a workshop ship is not more profitable than a station.
+6. **Interaction of subjects.** The system's local market (prices are its own in each system) and
+   contracts. In the stage 2 core a contract is a supply with payment on a schedule (§17a); freight
+   and leasing come later, as separate descriptions.
+7. **Budget.** 5000 ₽ is the API token limit. The estimate before beta is 300-600 ₽, and about 36 ₽
+   was spent by the end of task 01. Expenses outside the API are not counted.
+8. **Scale** (an assumption, to be revisited after stage 2). The stage 2 reference point is 50
+   enterprises; the limit for a phone is 500 enterprises at a speed of 1 game day per second.
+9. **Done (01bfc):** account `state` renamed to `treasury`; stateHash 5837027e → e330a76c.
+
+## 17a. Stage 2 core, decided by the author, confirmed by the architect
+
+Task 3a. A clarification to §17 for the stage 2 core code.
+
+**Modules.** The core has only two modules: "production" (inputs, outputs, power demand per tick)
+and "warehouse" (a quantity limit per good). The list from §17 item 1 remains a description of the
+enterprise as a whole, but in the stage 2 core there are no engine, weapon or station hull modules.
+
+**Warehouse.** A good's limit is the sum of the limits of all warehouse modules for that good; a
+good that is not mentioned by any warehouse has no limit.
+
+**Power.** Power does not accumulate per tick: a module's request either gets the whole demand or
+idles; leftover power is lost. Allocation goes in ascending order of module id and stops at the
+first request that could not be covered: it and all the following ones idle, even if their demand is
+less than the remainder (confirmed by the architect on 2026-12-12, the rule of energy.ts grantPower).
+A module that lacked inputs or warehouse space still occupies power: there is no redistribution
+between modules and batches are not split. Fuel goes to reactors in ascending order of id. A reactor
+spends one unit of fuel per tick whenever there is any, even if there is no one to hand the power to
+or the reactor's declared power is zero.
+
+**Deferred:** ships, engine, weapons, station hull, the "station/fleet" distinction, shares, offices,
+laser energy import, transport between stations.
+
+**Contract.** An obligation of the supplier to hand a good to the recipient on a schedule: per
+period one atomic deal — the contract_pay posting and the transfer of the good (checks of money, good
+and space before any changes). The recipient pays. Skipping a period (no money/good/space) increments
+the consecutive-skips counter; after K consecutive skips (default 3, a contract parameter) the
+contract is terminated. There are no penalties and no manual cancellation. The first payment is one
+period after creation; the schedule does not shift because of skips. Supply, freight and leasing as
+separate mechanics of §17 item 6 are not part of the stage 2 core.
+
+**Currency.** Credit (cr), amounts are integers in hundredths per §13.
+
+**Step mutates.** `stepEnterprise` changes the enterprise in place and returns the same one — like
+`step(world)` per §12.
+
+**Single entry point and initialization.** External changes to the world go only through applyAction
+(placeOrder, createContract). Creating the world from a scenario (createStage2World: accounts by
+emission, market, enterprises) is initialization, not an action; contracts and orders are not set in
+the scenario. The `player` account kind is used by bots as well: it is the name of the account kind
+from stage 1, not a privilege; there is no special player code. Superseded by ADR 21 for contracts: a
+stage 2 scenario may seed `contracts[]` via the same `createContract` path; orders are still not set
+in the scenario.
+
+**Status.** §17a was confirmed by the architect on 2026-12-12 with the clarifications above.
+
+## 18. The `sim` workflow — a manual simulation run
+
+Task 01d, file `.github/workflows/sim.yml`.
+
+**Decision.** Manual launch only (`workflow_dispatch`), permissions `contents: read`. Three inputs,
+all strings and required: `seed` (default `42`), `ticks` (`10000`), `scenario`
+(`prototype-market`). Steps: checkout, setup-node 20 with an npm cache, `npm ci`, `npm run sim` (log
+to `sim.log`), `npm run bench` (log to `bench.log`), then parsing the logs into the summary.
+
+**Summary.** `$GITHUB_STEP_SUMMARY` receives the heading "### Simulation" and a table "Parameter |
+Value": `seed`, `ticks`, `scenario`, `stateHash`, postings, rejected, minted, sum of balances,
+ticks/s. If any value could not be parsed from the log, the step fails before the table.
+
+**Why.** The numbers of a run are visible in Actions without downloading artifacts. A run on every
+PR is a separate task 01g.
+
+## 19. The `treasury` account instead of `state`, the alias rule
+
+**Decision.** The state's account is called `treasury`: `AccountKind`, the account id, the constant
+`TREASURY_ACCOUNT_ID`, the display name "Treasury", the `treasuryCents` field in the adapter
+snapshot (01bfc, PR #7). `stateHash`, `canonicalState` and `state` as the world state were not
+renamed.
+
+**Why.** One word meant both the state (polity) and the state of the world; different concepts are
+easier not to confuse with different names.
+
+**Alias rule.** A rename goes through a temporary alias; removing the alias is a separate commit
+(legacy/docs/PROCESS.md).
+
+## 20. Economic sinks in the stage 2 world: tax, upkeep, energy_pay
+
+Task 1a, spec 1a.
+
+**Decision.** A stage 2 scenario may declare `sinks: { taxRateBp, upkeepPerTick, energyPricePerUnit }`;
+missing members are `0`, which means the sink is off — existing scenarios stay unchanged. The sinks
+are applied at the end of the tick, after `stepMarket`, by `stepSinks` (`src/core/sinks.ts`): for
+every enterprise in ascending id order, tax = round(gross sales this tick × taxRateBp / 10000) with
+reason `tax`, a flat `upkeepPerTick` with reason `upkeep`, and `energyPricePerUnit` × power consumed
+this tick with reason `energy_pay`; zero amounts are not posted. A scenario with any rate above zero
+must declare exactly one `treasury` account, otherwise world creation fails. The tax base is market
+sale revenue (`market_pay`) only; contract revenue (`contract_pay`) is untaxed — revisitable.
+`energy_pay` is a utility charge on the power actually consumed by the enterprise's production
+modules regardless of source (solar or reactor) — revisitable when energy becomes a traded good.
+
+**Why.** The core world needs sinks to close the money loop, otherwise trading only grows balances.
+The prototype already had ship tax and upkeep, and the core reuses the same posting reasons. Defaults
+of zero keep every existing baseline hash bit-identical. Charging at the end of the tick keeps the
+order deterministic and lets the tax read the tick's own `market_pay` aggregates. Power is a
+distributed capability in `energy.ts`, not a traded good, so a charge per consumed unit independent
+of the source is the honest model until energy becomes tradeable.
+
+## 21. stage2-live: the stage 1 liveness world, scenario-seeded contracts
+
+Task 1b, spec 1b.
+
+**Decision.** `data/scenarios/stage2-live.json` is the stage 1 liveness world: 50 enterprises
+(22 mines, 15 smelters, 12 factories, 1 external consumer), seeded long-term `contracts[]`, sinks
+enabled. A stage 2 scenario may define a top-level `contracts` array; each entry
+`{from, to, good, quantityPerPeriod, pricePerUnit, periodTicks, totalPayments?}` is applied at world
+creation, in array order, with exactly the semantics of the `createContract` action (omitted
+`totalPayments` means PERPETUAL, -1); seeding does not check enterprise solvency. Scenario
+parameters — stocks, modules, bot policies, prices, contract terms, sink rates — are free tuning;
+the structure above is fixed. `stage2-live`'s stateHash is not pinned by this spec; only the
+liveness thresholds are asserted (the golden hash table arrives in spec 1d).
+
+**Why.** Stages 0 and 1 shipped only small demo worlds; the project needs one living world that
+proves the stage 2 core keeps trading, honours scheduled contracts and collects the sinks over 1000
+ticks. Seeding contracts through the existing `createContract` path adds no new contract mechanics,
+and an absent `contracts` field keeps every existing scenario and baseline hash bit-identical.
+The external consumer is a player-kind account with a large opening balance funded by emission at
+world creation: the protected ledger rule allows mint-kind accounts to debit only via `emission`,
+so a literal mint-kind buyer is impossible and external demand is modelled as a pre-funded player
+account.
+
+**Supersedes.** The sentence in §17a that contracts and orders are not set in the scenario is
+superseded for contracts by this decision; orders remain action-only.
+
+## 22. North-star liveness metrics for stage2-live
+
+Task 1c, spec 1c.
+
+**Decision.** The north-star liveness instrument is a set of pure metric functions plus one test.
+`src/core/metrics.ts` exports `hhi(values)` (normalized Herfindahl–Hirschman index
+`Σ (xᵢ / Σx)²`), `atOrAboveShare(series, threshold)` (share of entries `>= threshold`),
+`maxGrowthRatio(start, end)` (`maxᵢ endᵢ / max(startᵢ, 1)`) and
+`marketActiveShareFromAggregates(ledger, fromTick, toTick)` (share of ticks in the half-open range
+`[fromTick, toTick)` with at least one `market_pay` aggregate entry). The metrics are strictly
+observational: they are never part of canonical state, sampling them cannot influence a hash, and
+`src/sim/cli.ts` is untouched — 1c adds no CLI surface. Thresholds follow a two-tier policy:
+pinned structural invariants S1–S4 (zero-sum balances on every sampled tick, non-negative
+non-mint balances, no rejected postings after a grace period, the pinned final canonical state
+hash), and liveness floors — L1–L3 continue the 1b thresholds (`market_pay` >= 200,
+`contract_pay` >= 50, terminated contracts >= 1), L4 is calibrated at half the 1b-observed sink
+baseline (`tax` >= 600, `upkeep` >= 25000, `energy_pay` >= 24500), and L5–L9 are new floors
+(market-active share, `parts` price above 0.8 × its cap, HHI dispersal of non-mint balances, max
+growth ratio, active contracts). The thresholds live in `tests/liveness.test.ts` and never in
+`.github/workflows/ci.yml`: they are the calibration of one scenario, not a build invariant.
+
+**Why.** The stage 2 world needs one place that proves over the whole 1000-tick run that the
+world stays structurally sound and stays alive: money keeps moving, contracts keep paying, prices
+keep responding, balances do not collapse into one account. Hand-written math in
+`src/core/metrics.ts` adds no dependency, and keeping thresholds in the test leaves the CI
+workflows and every baseline hash bit-identical.
+
+**Orphan draft.** During 1c prep an uncommitted orphan draft (`src/sim/economicMetrics.ts` plus a
+`cli.ts` patch) was found in the main clone working tree; no commit, branch or ref contains it. It
+was archived outside the repo at `/home/agora/drafts/orphan-metrics-20261216/` and is out of scope
+for 1c — nothing was copied, fixed or derived from it. Facts for specs must be verified against
+committed state, not the working tree.
+
+**Rejected alternatives.** Pinning liveness thresholds in `.github/workflows/ci.yml` — a
+recalibration would turn into a CI change; adding a metrics block to the CLI — a human-readable
+report layer is deferred to a future spec; extra assertions on hash-visible state — that would be
+a mechanic, not an observation.
+
+## 23. Golden hash table enforced in tests
+
+Task 1d, spec 1d (Part C).
+
+**Decision.** `tests/golden.test.ts` pins the six baseline hashes in a table-driven test:
+prototype-market / 42 / 10000 = `e330a76c`, stage2 / 42 / 0 = `7f18f2ed`, stage2 / 42 / 1000 =
+`9ac6efb1`, stage2-bots / 42 / 1000 = `5c308457`, stage2-bots / 42 / 10000 = `ba69e527`,
+stage2-live / 42 / 1000 = `8c8787ad`. Shared runners live in `tests/helpers/sim.ts` and step
+exactly as the CLI does (`stepBots` + `stepStage2` per tick for stage2 worlds;
+`stepPrototype` for prototype worlds; `ticks = 0` performs no step). `scripts/verify.mjs`
+keeps pinning `e330a76c` and `7f18f2ed` on the CLI path, and `tests/liveness.test.ts` pins
+the stage2-live value. `MECHANICS.md` gains a `## Golden hashes` section documenting the
+table, enforcement points and rotation policy D7: a deliberate hash change requires an ADR and an
+isolated commit.
+
+**Why.** Determinism is the simulation's core contract: the same seed and the same actions must
+produce the same `stateHash`. Before 1d only two hashes were enforced on the CLI path and one in
+a test; a regression in any other scenario would pass silently. An explicit golden table turns
+any drift into a loud test failure, while the isolated-commit rule keeps intentional rotations
+reviewable.
+
+## 24. stage2-live contract fixture N5: over-committed ore contract
+
+Task 1d, spec 1d (Part B); addresses reviewer note N5 of spec 1b.
+
+**Decision.** Replace `contracts[49]` in `data/scenarios/stage2-live.json`. The old fixture was a
+deliberately unfulfillable contract: `mine-01 -> smelter-02`, `metal`, 1 per 10 ticks at 1000.
+`mine-01` produces only ore, so it could never deliver and terminated at tick 30 after three
+misses with zero payments. The new fixture is an economically motivated over-committed ore
+contract with the same fixed terms (`from: mine-01`, `to: smelter-02`, `good: ore`, `periodTicks:
+10`, perpetual, `pricePerUnit: 1000`), `quantityPerPeriod: 6`. `mine-01` starts with an initial
+stock of 30 ore (storage limit unchanged at 60). `mine-01` now contracts 36 ore per period against
+production of 30 — 20 % over-commitment. Under seed 42, 1000 ticks, the contract delivers at
+ticks 10, 20, 30, 40 and 50 (5 payments), misses first at tick 60, and terminates at tick 80;
+`contracts[0]` survives throughout. The stage2-live canonical hash (seed 42, 1000 ticks) rotates
+`124af1af` -> `8c8787ad`. All other baseline hashes are unchanged (`e330a76c`, `7f18f2ed`,
+`9ac6efb1`, `5c308457`, `ba69e527`).
+
+**Why.** A contract that fails because its seller cannot produce the good at all is a synthetic
+crash fixture, not a living-world event. Over-commitment is an ordinary economic mistake: a mine
+with two delivery obligations exceeding its output drains its initial stock, satisfies five
+periods, then starves and terminates through the ordinary miss-counting path. The deliberate hash
+change is isolated in its own commit with this ADR (rotation policy D7); the liveness thresholds
+and all other scenarios are untouched.
+
+**Hash rotation.** `124af1af` -> `8c8787ad` (stage2-live / seed 42 / 1000 ticks only).
+
+## 25. Mechanics kernel: system registry, decide/apply, derived rng, flags, islands
+
+Task mechanics-kernel, spec mechanics-kernel.
+
+**Decision.** The stage2 tick becomes an ordered registry of systems executed by `stepStage2`
+(`runSystems`, `src/core/systems.ts`). The default registry is a permanent API with exact ids and
+order: `bots`, `world`, `enterprises`, `contracts`, `market`, `sinks`. Bots move INSIDE the tick as
+registry system #1: `stepBots` is unchanged and stays a LegacySystem (per-enterprise decide/apply
+interleaving preserved), and every runner now performs a single `stepStage2` call per tick. New
+mechanics plug in as systems without rewriting the tick loop: a `DecidingSystem` exposes a pure
+`decide(world) -> SystemIntent[]` (no mutation, no `world.rng`), then `apply(world, intents)` —
+defaulting to sequential `applyAction` over the intents in array order. Per-mechanic randomness
+comes from `mechanicRng(seed, tick, mechanicId)` with the pinned derivation
+``createRng(parseInt(fnv1a(`${seed}|${tick}|${mechanicId}`), 16) >>> 0)`` — a pure derived stream
+that never reads or advances `world.rng` and is never stored in the world. Scenarios gain
+`flags?: Record<string, boolean>`, validated by `validateFlags` against the closed `KNOWN_FLAGS`
+set (empty in this revision; a flag name is registered by the spec that owns its mechanic) and
+stored as the transient `world.flags` (absent → `{}`). Accounts gain an optional `island`
+(validated `/^[a-z0-9][a-z0-9-]*$/`): the ledger id becomes ```${island}:${accountId}``` via
+`islandAccountId`, scenario references address raw ids and are translated by the loader, and
+effective ids are checked by `validateAccountIds`; without an island the ids stay verbatim, so the
+change is additive. `world.flags` and `world.systems` are transient and excluded from
+`stage2CanonicalState`. Zero behavior change: all six golden hashes are unchanged.
+
+**Why.** The kernel is infrastructure, not a mechanic: it lets a new mechanic arrive as a system
+instead of another edit to the tick loop. The decide/apply contract keeps every external mutation
+behind `applyAction` and makes purity testable. Derived streams give mechanics their own
+deterministic randomness without consuming the shared world rng (canon: randomness from the seed,
+the entity id and the tick; a shared generator in new mechanics is forbidden). A closed flag set
+makes an unknown flag a loud load-time error instead of a silent no-op. Island namespacing is
+additive, so existing scenarios, account ids and hashes stay byte-identical.
+
+**R1 wiring.** Ruling mechanics-kernel-R1: the existing `stepBots` call sites — `src/sim/cli.ts`,
+`src/sim/bench.ts`, `tests/helpers/sim.ts`, `tests/liveness.test.ts`, `tests/stage2-live.test.ts`,
+`tests/report-aggregates.test.ts` and the three stage2 stepping loops of `tests/policy.test.ts` —
+are updated wiring-only: the direct `stepBots` call and import are removed so each stage2 stepping
+loop calls `stepStage2` only; no assertion, threshold or hash value is edited
+(`EXPECTED_FINAL_HASH` = `8c8787ad` untouched), and the two direct unit tests of the `stepBots`
+definition stay in `tests/policy.test.ts`. This supersedes the "`stepBots` + `stepStage2` per
+tick" wiring sentence of §23.
+
+**Rejected alternatives.** Decide-all-then-apply-all for bots — changes tick semantics and rotates
+every hash; enterprise-id namespacing — deferred to the geography specs; threads/parallelism now —
+the merge-by-sorted-system-id apply pass is documented in MECHANICS.md but deliberately not
+implemented; storing mechanic rng state in the world — it would enter the canonical state and
+change hashes; an open flag set — a typo in a scenario would silently do nothing instead of failing
+loud at world creation.
+
+## 26. Ownership register: shares in basis points beside the ledger
+
+Task corp-ownership, spec corp-ownership.
+
+**Decision.** A share register (`Ownership`, `src/core/ownership.ts`) is kept BESIDE the money book,
+not inside it: `holdings` maps `holderId -> companyId -> bp` and is loaded once at world creation
+from the new optional scenario key `ownership` (`{holder, company, bp}` rows, both ids must be
+declared enterprises, each row applied with `issueShares`). A share is an integer number of basis
+points with `FULL_CAPITAL_BP = 10000` as the full capital of a company. Registration, transfer and
+canonical form never keep zero entries. Book and register change together through ONE atomic
+function, `executeShareDeal(ledger, ownership, deal)`: it validates every register-side condition
+first, then calls `post(..., 'trade_buy')`, then applies the already validated transfer, so a
+rejected posting cannot leave a half-applied deal and a failed transfer cannot move money.
+`stage2CanonicalState` appends `ownership` (rows sorted by holder, then company) as its LAST key and
+ONLY when the register is non-empty, so the six golden hashes stay byte-identical. Share deals reuse
+the existing posting reason `trade_buy`. No new system in the default registry, no new action, no
+market or contracts change; the register is read-only observation for every existing mechanic.
+
+**Why.** Money already has one book with one posting point; capital gets the same shape so that a
+later corporate mechanic (dividends, votes, control) cannot invent a second, inconsistent way to move
+ownership. Basis points keep shares integral like money — no floats, no rounding drift — and one
+deal function makes "money moved but shares did not" structurally impossible. Appending the register
+to the canonical state only when non-empty keeps determinism without rotating a single existing
+hash: scenarios that declare no `ownership` rows serialize exactly as before.
+
+**Deferred.** Dedicated `share_buy`/`share_sell` posting reasons — they would touch the protected
+mirror `data/rules/posting-reasons.json` (`POSTING_REASONS` is a closed list of 9); share trading via
+the market module or bots; share price, dividends, votes, control effects, holdings as gameplay
+groups, licences, and any player action.
+
+**Rejected alternatives.** Shares as money on dedicated ledger accounts — the ledger would mix
+capital with credits and `totalMoney() === 0` would stop meaning what it says; shares in the
+enterprise record — canonically adjacent but it would put a register inside every enterprise and
+force a per-enterprise migration; unconditional `ownership: []` key in the canonical state — rotates
+all six golden hashes for no gameplay gain; two separate calls (`post` then `transferShares`) left to
+the caller — invites half-applied deals; a control threshold in the mechanics — a reporting-only
+metric is enough until control rules exist.
+
+## 27. Share market, slice 1: valuation price, no order book
+
+Task share-market, spec share-market.
+
+**Decision.** The first slice of FIN-03 is a new core module `src/core/shares.ts`: bot investors (the
+enterprise ids listed in the scenario section `shareMarket`) trade shares DIRECTLY at a valuation
+computed from the company's ledger flows, with no engine behind it — no order book, no matching, no
+price discovery. One integer price per company per tick:
+`clamp(trunc(baseValuationCents + profitMultipleBp * profit / 10000), floor, cap)`, where `profit` is
+`operatingProfit(ledger, accountId, fromTick, toTick)` — income minus expense over the half-open
+window `[max(0, tick - windowTicks), tick)` summed over every posting reason EXCEPT `trade_buy`.
+That exclusion is the reflexivity rule: in core stage 2 `trade_buy` is posted exclusively by
+`executeShareDeal`, so trading shares can never move its own price input. On ticks where
+`tick % intervalTicks === 0` (investors then companies, both in `compareId` order) `profit > 0` buys
+`lotBp` from the largest other holder of the company, `profit < 0` sells `lotBp` to that same
+counterparty, `profit === 0` does nothing; a non-positive valuation or a missing counterparty skips
+the company. Every deal goes through `executeShareDeal` with `priceCents = valuation` and a `false`
+return is a silent no-op. The system is opt-in: `createStage2World` appends it AFTER the six default
+systems only when the scenario declares `shareMarket`, so the default registry, all six golden hashes
+and both verify baselines stay byte-identical. No new posting reason (deals post `trade_buy`), no new
+canonical key (the share market is stateless and recomputes the valuation from the aggregates each
+tick), no new action, no randomness.
+
+**Why.** The register (`ownership.ts`) and the ledger already say everything a buyer needs: who holds
+which bp and what the company earned. A single price derived from those flows is the smallest step
+that makes shares actually trade between enterprises while keeping the book the only place money
+moves, and it keeps the L5 metric, the sinks tax base (`market_pay` only) and the report buckets
+untouched. Making the section opt-in and the system transient means the mechanic is proven on its own
+scenario (`stage2-shares`) before it can rotate a single hash.
+
+**Deferred.** Dedicated `share_buy`/`share_sell` posting reasons — they touch the protected mirror
+`data/rules/posting-reasons.json` (owner decision); spread and fees; dividends, votes and control
+effects; player actions on the share market; storing the valuation in the world or in the canonical
+state (it is a pure function of the aggregates, so it would only churn hashes).
+
+**Rejected alternatives.** Shares as pseudo-goods in the goods market — they would leak into the
+`market_pay` tax base, into the report buckets and into the L5 liveness metric, and they would need
+share-specific branches inside `market.ts` and `policy.ts`; a parallel order book with its own
+matching — rejected FOR NOW, deferred until price discovery actually matters, because the register
+and `shareValuationCents` are reusable verbatim when that moment comes, and an order book in slice 1
+would add a second matching engine, a second price state and its own determinism surface for no
+gameplay gain.
+
+## 28. Geography skeleton: one market per island, routes as immutable data
+
+Task geo-skeleton, spec geo-skeleton.
+
+**Decision.** Islands become a first-class, validated scenario section. A scenario MAY declare
+`islands: [{ id, name?, kind? }]` and `routes: [{ from, to, ticks }]`; `validateGeography`
+(`src/core/geography.ts`) validates both (non-empty list, island grammar via `validateIslandId`,
+no duplicates, declared endpoints, `from !== to`, integer `ticks >= 1`, no unordered route pair
+twice) and returns sorted copies. The step keeps **one `Market` per island**: `ActionWorld.markets`
+is a `Map<islandId, Market>` instead of a single `market`; a scenario without an `islands` section
+keeps exactly one market keyed by `DEFAULT_ISLAND` (`''`) and steps byte for byte as before.
+`Enterprise` gains `island` (from its account's `island`, default `DEFAULT_ISLAND`), and every
+account in an islands scenario must name a declared island. An enterprise trades only on the market
+of its island (GEO-04): `applyAction` `placeOrder` and `decideBotActions` read
+`world.markets.get(enterprise.island)`, and the `market` system steps markets in ascending island
+id order passing each only its own island's enterprises. Canonical `prices` and order tuples switch
+shape only for islands worlds (`[island, good, price]` and `[island, enterpriseId, good, side,
+quantity]`); there are no new canonical keys, no new posting reason, no new action. Routes are
+immutable data: `islandDistance(geography, from, to)` is a Dijkstra helper (0 for the same island,
+`null` for an unknown or unreachable island) consumed by nothing in the tick loop.
+
+**Why.** A market keyed by island is the smallest change that gives every island its own price
+level and order book without touching `market.ts`, `islands.ts' account namespace or a single
+existing hash: the non-islands world is just the one-island world with the default id, so the same
+step function, the same canonical serializer and the same golden hashes serve both. Conditional
+tuple shapes keep the islands form unambiguous (two islands would otherwise produce colliding
+`[good, price]` entries) while avoiding a new canonical key that would rotate all six golden
+hashes. Keeping distances as pure data — a helper nothing in the tick loop calls — makes geography
+load-bearing for validation and tests now, and leaves cargo movement, arrival times and price
+knowledge for their own slices without pre-committing to a transport model.
+
+**Interpretation recorded.** `islandDistance` checks membership first: an unknown island id
+returns `null` even when `from === to`, because an undeclared island does not exist for the
+geography (only a declared island is at distance `0` from itself).
+
+**Deferred.** GEO-18/Q36 cargo movement and pay-on-delivery (goods in transit, arrival ticks),
+GEO-20 price lag / price knowledge between islands, GEO-07..10 dead zones and blockades, freight
+costs, per-island goods and floor/cap overrides, cross-island orders, per-island treasuries and
+per-island sink rates. Route ticks are validated and reachable through `islandDistance` but no
+mechanic reads them yet.
+
+**Rejected alternatives.** A single market with an `island` tag per order — prices are per market,
+so it would need per-island price bookkeeping inside `market.ts` (a protected, unchanged module);
+a separate world per island — breaks the ledger's one book, `totalMoney(ledger) === 0` and every
+cross-island invariant; an unconditional `[island, …]` canonical shape with `''` for the non-islands
+world — rotates all six golden hashes for no gameplay gain; hashing `world.geography` — the
+geography is an immutable scenario input; storing route distances on the world/state — they are a
+pure function of the scenario.
+
+**Verification.** All six golden hashes (`e330a76c`, `7f18f2ed`, `9ac6efb1`, `5c308457`,
+`ba69e527`, `8c8787ad`), both `npm run verify` baselines and the existing liveness hashes
+(`8c8787ad` stage2-live, `9276d099` stage2-corp, `f5c4cebb` stage2-shares) stayed byte-identical.
+The new scenario `data/scenarios/stage2-islands.json` pins its own hash `69d95c8f` (seed 42,
+1000 ticks) in `tests/islands-liveness.test.ts`; its calibration at that run: 1995 `market_pay`
+trades on `haven`, 1496 on `outpost`, and a final-tick `ore` price divergence of 1500 (500 vs
+2000) between the two islands.
+
+## 29. Dead zones: empty nodes and crossing cost
+
+Task geo-deadzones, spec geo-deadzones.md (GEO-07; GEO-08 near-term). Owner resolutions Q28 (a dead
+zone is simply empty space — no market, population, anchor, resources, infrastructure) and Q29
+(variant "в": a dead zone is BOTH a node property and an edge property, and it does NOT block).
+
+**Decision.** A dead zone is represented by `IslandConfig.kind: 'dead'` (the kind union becomes
+`'core' | 'frontier' | 'dead'`; a missing kind still means an alive island). At world creation
+`createStage2World` reads `kind` once: an island with `kind === 'dead'` gets NO market
+(`world.markets` holds exactly the declared alive islands, plus `DEFAULT_ISLAND` when geography is
+null as before) and an account whose `island` is dead is rejected with exactly
+`stage2: сценарий "${scenario.id}" счёт "${account.id}" не может находиться на мёртвом острове "${island}"`.
+Enterprises inherit their account's island, so no separate enterprise check exists. Dead nodes are
+full graph citizens: routes may end at them, `islandDistance` (unchanged) computes to, from and
+through them, and they never block — the crossing cost/delay IS the route's `ticks` on the edges
+incident to a dead node, with no separate dead-edge flag or surcharge. Nothing outside
+`geography.ts` and those two checks in `stage2.ts` changed: no new posting reason, no RNG change,
+no new core module, no canonical-state change.
+
+**Why.** `kind: 'dead'` is the smallest representation that keeps dead space in the existing node
+concept: endpoint validation, Dijkstra and sorting already treat every declared island alike, so a
+dead waypoint needs no new section and no new graph code. Skipping market creation is what makes
+the zone empty (Q28); rejecting accounts on it is what keeps it empty of enterprises through the
+existing island-of-account rule. Because a dead island then contributes nothing canonical — no
+market so no price triples, no accounts, no enterprises, geography transient — economic inertness
+is checkable as a hash equality rather than a promise, and no existing hash rotates.
+
+**Inertness invariant (D6).** The new scenario `data/scenarios/stage2-deadzone.json` is an exact
+economic copy of `stage2-islands.json` (same goods, accounts, enterprises, policies, balances and
+array order byte for byte) with only `id`, `name`, `islands` (haven core, rift dead, outpost
+frontier) and `routes` (haven–rift 10, rift–outpost 10, haven–outpost 100) changed. Its canonical
+hash MUST equal the islands one for the same seed: seed 42 → `69d95c8f`, seed 43 → `859d40c1`. A
+mismatch would mean dead space leaked into canonical state — the slice would stop rather than
+freeze a new hash. The new `tests/deadzone-liveness.test.ts` pins both hashes, asserts markets are
+exactly `['haven', 'outpost']` (no market for `rift`), trades ≥ 20 on both alive islands, an `ore`
+price divergence ≥ 1, and the distances 20 / 10 / 10 (the shortest haven–outpost path goes through
+`rift`, not the 100-tick direct edge).
+
+**Interpretation recorded.** An all-dead `islands` section needs no special validation: any
+account placement fails via the dead-island error, and a scenario with no placeable accounts
+cannot satisfy the treasury requirement, so rejection is emergent (D8). GEO-08's full economic
+claim — avoided routes sustaining price divergence — only becomes mechanically meaningful with
+cargo movement (GEO-18); this slice delivers the cost graph and the structural bars only, and
+MECHANICS.md says so honestly (D9).
+
+**Deferred.** GEO-09 law vacuum (needs SPC-03/POL-03), GEO-10 dead↔alive dynamics (needs POL-04),
+risk/hazard on crossings (needs combat), blockades, per-island goods and price bounds, cargo
+movement and pay-on-delivery (GEO-18/Q36), price lag / price knowledge (GEO-20), freight costs,
+cross-island orders, per-island treasuries and sink rates. This supersedes ADR 28's deferred item
+for dead zones; blockades remain deferred.
+
+**Rejected alternatives.** A separate `deadZones` scenario section — duplicates the node concept
+and endpoint validation; implicit deadness of marketless islands — ambiguous, every declared
+island gets a market by design; blocking by dead nodes or a separate dead-edge surcharge — owner
+Q29 chose cost/delay on incident edges, not a block; changing `islandDistance` — dead nodes are
+ordinary nodes, the Dijkstra code needs no change at all; a separate enterprise dead-island check —
+unreachable, since an enterprise's island is its account's island.
+
+**Verification.** All six golden hashes (`e330a76c`, `7f18f2ed`, `9ac6efb1`, `5c308457`,
+`ba69e527`, `8c8787ad`), both `npm run verify` baselines and the existing liveness hashes
+(`8c8787ad` stage2-live, `9276d099` stage2-corp, `f5c4cebb` stage2-shares, `69d95c8f`
+stage2-islands) stayed byte-identical. `tests/deadzone-liveness.test.ts` pins `69d95c8f` (seed 42,
+1000 ticks) and `859d40c1` (seed 43, 1000 ticks); calibration at seed 42: 1995 `market_pay` trades
+on `haven`, 1496 on `outpost`, final-tick `ore` divergence 1500 (500 vs 2000), distances 20
+(haven–outpost through `rift`), 10 (haven–rift), 10 (rift–outpost).
+
+## 30. Frontier deposits and extraction
+
+Spec `spec/geo-frontier.md` (GEO-11). Owner Q38: deposits are infinite, yield diminishes to a
+floor; the frontier undercuts the core on basic resources.
+
+**D1. Deposits are optional scenario data.** `src/core/deposits.ts` owns the contract:
+`DepositConfig = { island, good, initialYield, floorYield, decayStepUnits }`,
+`Deposit extends DepositConfig { cumulative }`, `createDeposit(config)`, `depositYield(deposit)`,
+`consumeYield(deposit, wanted)`. `Stage2Scenario.deposits?: readonly Stage2DepositConfig[]` (an
+alias of `DepositConfig`) is validated in `createStage2World` after contracts and before ownership
+(label `deposits[i]`, messages `stage2: scenario "<id>" deposits[i] ...`), and `world.deposits` is
+sorted by (island, good), `[]` when the section is absent. A scenario without an `islands` section
+declares no islands, so any deposit there is rejected as an unknown island. No new posting reason,
+no action, no RNG, no clock.
+
+**D2. Cap semantics: `min(declared, yield)`.** For a production module and output good G with
+declared Q, if the enterprise's island has a deposit for G then `actual = min(Q, yield)`, else
+`actual = Q`. The scenario keeps the declared output; the deposit only shrinks the batch. Per
+module the order is: plan outputs -> `hasInputs` -> `hasRoom(actual)` -> produce (inputs
+subtracted in full, actual outputs added); if all actual outputs are 0 the module produces nothing
+and consumes no inputs. Planning is a pure preview and the allowance is committed with
+`consumeYield` only when the module produces, so an idle module burns no cumulative (the spec's
+"compute actual outputs -> hasInputs -> hasRoom(actual) -> produce" order is kept literally:
+computing is not consuming).
+
+**D3. Shared per-island allowance in deterministic order.** One `Deposit` object per
+(island, good), shared by every module and enterprise of that island; consumed in enterprise-id
+ascending, then module-id ascending order — the existing iteration order of `stepEnterprises`.
+`stepEnterprises` builds an island -> deposits index once per tick and passes each enterprise only
+its own island's deposits; `enterprise.ts` re-checks `deposit.island === enterprise.island` so a
+foreign deposit can never cap a module. `enterprise.ts` imports `deposits.ts` (same layer, allowed
+by `tests/layers.test.ts`) — no callback parameter.
+
+**D4. Conditional canonical key `deposits`.** Array of `[island, good, cumulative]` tuples sorted
+by (island, good), placed after `contracts` and before `ownership`, present only when the scenario
+declares at least one deposit. No existing key moves, no new key for scenarios without deposits,
+so all six golden hashes and all existing liveness hashes stay byte-identical.
+
+**D5. "No local demand" is scenario data, not an engine rule.** Nothing in the engine knows about
+`kind: 'frontier'`: a market without buy orders decays the price toward `floor` through the
+ordinary price formula. The frontier scenario expresses the squeeze with policies (the extractor
+sells, nobody buys on `fringe`, the core buyer bids persistently) and with a supply contract paid
+from the core.
+
+**D6. Infinite resource, diminishing yield to a floor.** `depositYield = max(floorYield,
+initialYield - floor(cumulative / decayStepUnits))`; `consumeYield(deposit, wanted)` grants
+`min(wanted, depositYield(deposit))` and adds the granted amount to `cumulative`. The resource is
+never exhausted (owner Q38); only the per-tick allowance falls, and it never goes below
+`floorYield`. Integer arithmetic only.
+
+**New scenario `data/scenarios/stage2-frontier.json`.** Islands `core` (core) and `fringe`
+(frontier), one route of 15 ticks, one good `ore` (copied from `stage2-islands`), accounts
+`core:acc-treasury` (treasury, 0), `core:acc-miner`, `core:acc-buyer`, `core:acc-stock`,
+`fringe:acc-extractor`; enterprises `core:miner` (produces 3 ore/tick, sells above 0),
+`core:buyer` (storage 6000, buys up to 5000), `core:stock` (storage 3000, no policy),
+`fringe:extractor` (produces 10 ore/tick, sells above 2 with reserve 2); deposit on `fringe`/`ore`
+with `initialYield` 10, `floorYield` 2, `decayStepUnits` 100; perpetual contract
+`fringe:extractor -> core:stock`, 2 ore per tick at 1000. No `sources` anywhere (powerPerTick 0).
+
+**Calibration (seed 42, 1000 ticks).** Deposit cumulative 2516, final yield 2 (the floor, < 10);
+final prices `core` 2000 vs `fringe` 500 (divergence 1500); `fringe:acc-extractor` balance
+2,000,000 cents (1000 contract payments, 0 misses); `market_pay` trades per island: `core` 999,
+`fringe` 0 (no local demand); contract volume delivered 2000 ore into `core:stock`; extractor ends
+with 516 ore, buyer with 2997. Pinned hashes in `tests/frontier-liveness.test.ts`: seed 42 →
+`a5ee7979`, seed 43 → `57686967`.
+
+**Verification.** All six golden hashes (`e330a76c`, `7f18f2ed`, `9ac6efb1`, `5c308457`,
+`ba69e527`, `8c8787ad`), both `npm run verify` baselines and the existing liveness hashes
+(`8c8787ad` stage2-live, `9276d099` stage2-corp, `f5c4cebb` stage2-shares, `69d95c8f` /
+`859d40c1` stage2-islands/deadzone) stayed byte-identical.
+
+**Deviations recorded.** (1) The spec's frontier policy seed "sellAbove 0, reserve 2" is rejected
+by `validatePolicy` (`reserve > sellAbove`); the scenario uses `sellAbove 2, reserve 2`, which is
+the same intent (sell down to a reserve of 2) in a valid form. (2) `stepEnterprise` gained a third
+parameter `deposits: readonly Deposit[] = []`; keeping it optional leaves existing callers
+(`tests/report.test.ts`, `tests/enterprise.test.ts`) untouched.
+
+**Deferred.** GEO-12 planetless economics, GEO-13/GEO-14 claims, GEO-15 boom/bust validation,
+GEO-16 outpost vulnerability, GEO-18 cargo in transit and pay-on-delivery, cross-island orders,
+per-island goods and price bounds, deposit discovery or depletion events, fuel logistics, UI.
+
+## 31. Frontier boom/bust validation
+
+Spec `spec/geo-boom.md` (GEO-15). Validation-only slice: the frontier business cycle
+(rush -> oversupply -> price collapse -> stranded capital) is demonstrated with a new scenario and
+a new liveness test, with zero engine change.
+
+**D1. GEO-15 is emergent, not a new mechanism: delivered as scenario data + liveness test with
+zero engine change; all constituent mechanics already on main (MKT-02 price dynamics, GEO-11
+deposits, storage limits, bot policies).** No file under `src/` was created, modified or deleted;
+no new posting reason, action, canonical key or RNG use.
+
+**D2. The "rush" is expressed as three extractor enterprises sharing one deposit allowance on a
+single frontier island (shared per-(island,good) allowance in enterprise-id order).**
+`fringe:extractor-1/2/3` produce 10 ore per tick each; the one `Deposit` for (`fringe`, `ore`) is
+consumed by them in ascending enterprise-id order, so the later extractors see the allowance
+after the earlier ones.
+
+**D3. The bust trigger is buyer saturation (stock reaches buyUpTo); money exhaustion
+(maxByMoney = 0) is the equivalent alternative path. No engine change for either.**
+The buyer `fringe:buyer` stops posting buy orders when its stock reaches `buyUpTo` 2000; from
+then on `demand = 0` while `supply > 0`. The policy rule `maxByMoney = Math.floor(remainingMoney /
+marketPrice)` is the other way demand disappears, and it needs no code either.
+
+**D4. "Stranded capital" is validated as the pre-transit observable: unsold stock at full
+storage, idle production, stalled deposit cumulative, plateaued extractor balances. The
+in-transit leg is GEO-18 and stays deferred.** There is no cargo/transit state on main, so the
+"working capital locked for the duration of transit" leg cannot be shown today.
+
+**D5. FIN-10 is an outcome ("assets exist, buyers and money do not"), not a prerequisite;
+FIN-09/FIN-10 mechanisms (liquidity-filter valuation, credit, defaults) remain unimplemented and
+nothing was added for them here.** The bust produces that outcome with the current engine alone.
+
+**D6. Price collapse is bounded: prices move inside [floor, cap] only; "collapse" means a fall to
+the floor at ~adjustRateBp per tick, not an unbounded crash.** `stepMarket` clamps the new price
+into `[floor, cap]`, so the collapse in `stage2-boom` ends exactly at the floor 500 with no
+overshoot.
+
+**New scenario `data/scenarios/stage2-boom.json`.** One island `fringe` (kind `frontier`), no
+routes; one good `ore` (basePrice 1000, adjustRateBp 200, floor 500, cap 2000); accounts
+`acc-treasury` (treasury, 0), `acc-extractor-1/2/3` (0 each) and `acc-buyer` (10,000,000), all on
+`fringe`; enterprises `fringe:extractor-1/2/3` (production 10 ore/tick, `powerPerTick` 0, storage
+limit 300, policy `sellAbove 0` / `reserve 0`) and `fringe:buyer` (storage limit 3000, policy
+`buyUpTo 2000`); deposit `fringe`/`ore` with `initialYield` 30, `floorYield` 3, `decayStepUnits`
+50. No contracts, no sinks, no sources, no ownership, no shareMarket.
+
+**Calibration (seed 42, 1000 ticks).** Peak price 2000 (the cap, G1 >= 1900), final price 500 (the
+floor, G2), 900 ore stranded over the three extractors (3 x 300, G3 >= 600), deposit cumulative
+2900 at t = 500 and at t = 1000 (G4), final yield 3 === `floorYield` < `initialYield` 30 (G5),
+extractor balances 1,142,803 / 1,136,803 / 1,128,803 cents, each >= 100,000 and identical at
+t = 500 and t = 1000 (G6); buyer final stock 2000 (saturation). Pinned hashes in
+`tests/boom-liveness.test.ts`: seed 42 -> `6a6dab5c`, seed 43 -> `209307ea`.
+
+**Verification.** All six golden hashes (`e330a76c`, `7f18f2ed`, `9ac6efb1`, `5c308457`,
+`ba69e527`, `8c8787ad`), both `npm run verify` baselines and the existing liveness hashes
+(`8c8787ad` stage2-live, `9276d099` stage2-corp, `f5c4cebb` stage2-shares, `69d95c8f` /
+`859d40c1` stage2-islands/deadzone, `a5ee7979` / `57686967` stage2-frontier) stayed
+byte-identical: the slice adds a scenario and a test, and touches no existing scenario.
+
+**Deferred.** GEO-18 cargo in transit and pay-on-delivery (the frozen-in-transit leg), FIN-09 /
+FIN-10 mechanisms (liquidity-filter valuation, credit, defaults), GEO-12 planetless economics,
+GEO-13/GEO-14 claims, GEO-16 outpost vulnerability.
+
+## 32. Island money metrics and price wedge
+
+Spec `spec/geo-money.md` (GEO-22). Observation-only slice: two pure derived metrics — money stock
+per island and the inter-island price wedge — plus a new liveness scenario that exhibits the
+deficit-drain loop, with zero engine change and zero canonical-state change.
+
+**D1. Derived-only observation layer: zero canonical change, zero engine behaviour change, all
+existing hashes unchanged.** Both functions live in `src/core/metrics.ts` and are imported by
+tests only — nothing under `src/` calls them. No key was added to `stage2CanonicalState`, no
+system was registered, no RNG or tick order changed, and the six golden hashes plus every
+liveness hash stayed byte-identical.
+
+**D2. Island attribution is the account-id prefix before the first `:`; an id without `:` is
+`DEFAULT_ISLAND` `''`.** `islandMoneyStocks(balances)` splits each ledger account id at its first
+`:`, so `${island}:${accountId}` inverts exactly (islands.ts forbids `:` in island ids). The
+partition is total: the unprefixed `mint` and every account of an island-less scenario belong to
+`''`, and the sum over the returned map equals the sum of all input balances (`totalMoney` is 0
+on a closed ledger, so the per-island stocks of `stage2-money` sum to 0 on every tick). No
+reverse helper was added to `islands.ts`: the metrics module reads the map directly and its only
+new import is `DEFAULT_ISLAND`.
+
+**D3. The wedge is per good `max − min` across island markets; goods priced on fewer than two
+islands are omitted; it is reported, not enforced.** `islandPriceWedge(markets)` takes a
+structural type (`ReadonlyMap<string, { readonly prices: ReadonlyMap<string, number> }>`) on
+purpose: `world.markets` is assignable as is and `metrics.ts` does not import `market.ts`. A
+single price is no spread, so a good priced on one island drops out of the result. GEO-05 stays
+a metric: no wedge bound is enforced anywhere.
+
+**D4. The loop is validated by data only: one cross-island `contract_pay`, no sinks, no faucet.**
+Money crosses islands solely through the supply contract `fringe:exporter` -> `core:importer`
+(sinks off, no `treasury` account, no `sources`); a dry buyer posts no order (`maxByMoney = 0`),
+so the deficit island's market sees demand 0 against supply 10/tick and the surplus island's
+market sees demand against supply 0 — the ordinary MKT-02 formula does the rest. No new posting
+reason, action or system was introduced.
+
+**D5. `totalPayments` 60 exceeds the 50 affordable payments so the contract ends by miss
+termination (MKT-03); the importer balance is an exact multiple of the payment.** 500,000 cents
+= 50 × 10,000, so payment 50 empties the account exactly and payments 51–53 miss on money; three
+consecutive misses terminate the contract on tick 53, well before the 60th payment would have
+been due. This exercises the miss-termination path instead of exhausting the payment counter.
+
+**D6. G-C9 «displayed» is deferred to the stage 3 UI; this slice delivers «tracked».** The
+metrics exist as pure functions with pinned tests; no CLI or UI surface was added.
+
+**Rejected.** (a) Adding the metrics to canonical state — it would rotate every pinned hash for
+an observation nothing consumes; (b) per-island treasuries — a new mechanism outside the slice,
+and the drain works through the existing contract payments; (c) enforcing a wedge bound — GEO-05
+is a reported metric, not an invariant, and pricing stays local until cargo movement (GEO-18).
+
+**New scenario `data/scenarios/stage2-money.json`.** Islands `core` (kind `core`) and `fringe`
+(kind `frontier`), one route of 15 ticks (decorative — contracts do not check distance); one
+good `ore` (basePrice 1000, adjustRateBp 200, floor 500, cap 2000); accounts `importer` (core,
+500,000), `localseller` (core, 0), `exporter` (fringe, 0), `localbuyer` (fringe, 30,000,000) —
+ledger ids `core:importer`, `core:localseller`, `fringe:exporter`, `fringe:localbuyer`;
+enterprises `core:importer` (storage 5000, no policy), `core:localseller` (10 ore/tick,
+`sellAbove 0` / `reserve 0`, storage 3000), `fringe:exporter` (the same on fringe),
+`fringe:localbuyer` (storage 20000, `buyUpTo 20000`); one contract `fringe:exporter` ->
+`core:importer`, good `ore`, 10 per period at 1000, `periodTicks` 1, `totalPayments` 60. No
+sinks, sources, ownership, shareMarket, deposits or treasury account.
+
+**Calibration (seed 42, 1000 ticks).** Contract: 50 payments made, then 3 consecutive misses,
+terminated on tick 53; importer balance 0 (G6). Prices: `core` hits the floor 500 on tick 37
+(G2), `fringe` hits the cap 2000 on tick 36 (G3). Wedge: 20 on tick 1 (G4 ≤ 100), 1500 =
+cap − floor on the final tick. Money: `core` 0 (G1 ≤ 100,000, down from 500,000), `fringe`
+30,500,000, `''` (mint) −30,500,000 — the partition sums to the same value (0) on every tick
+(G5). Balances: importer 0, exporter 19,480,000, localbuyer 11,020,000. Stocks: localbuyer 9490
+(G7 > 1000), localseller 3000 (storage full), importer 500, exporter 10. Pinned hashes in
+`tests/money-liveness.test.ts`: seed 42 -> `1ae69e00`, seed 43 -> `76f58e7a`.
+
+**Verification.** All six golden hashes (`e330a76c`, `7f18f2ed`, `9ac6efb1`, `5c308457`,
+`ba69e527`, `8c8787ad`), both `npm run verify` baselines and the existing liveness hashes
+(`8c8787ad` stage2-live, `9276d099` stage2-corp, `f5c4cebb` stage2-shares, `69d95c8f` /
+`859d40c1` stage2-islands/deadzone, `a5ee7979` / `57686967` stage2-frontier, `6a6dab5c` /
+`209307ea` stage2-boom) stayed byte-identical: the slice adds two metrics, one scenario and one
+test, and touches no existing scenario or engine file.
+
+**Deferred.** G-C9 display of the metrics (stage 3 UI), wedge-bound enforcement, per-island
+treasuries and fiscal transfers, cargo in transit and pay-on-delivery (GEO-18), cross-island
+orders, multi-good island pricing.
+
+## 33. Commit convention and historical records (spec 0e)
+
+**Decision.**
+1. Commit convention on a spec branch `work/<id>`: (1) the spec committed verbatim (`Task: spec/<id>.md`); (2) the implementation, possibly touching several files, gates green; (3) the review files verbatim; (4) `npm run gen:state` as a separate commit. Every commit must keep the gates green; main moves only by fast-forward after review ACCEPT. Supersedes the legacy "one file per commit" rule (legacy/docs/PROCESS.md), which stays in the legacy archive.
+2. Historical records — `spec/`, `review/`, `legacy/` — are never rewritten after merge. Corrections are appended as a dated erratum section at the end of the file (first application: the spec/1d.md erratum in this spec).
+3. Legacy AUTO-DECISIONS А-1 ("contracts are not part of the scenario schema") is superseded by ADR 21 (scenario `contracts[]`); recorded here because `legacy/` is read-only.
+4. Legacy AUTO-DECISIONS А-5 is carried over: there is no `check:invariants` npm script; the invariant gate command is `npx vitest run tests/invariants.test.ts` (part of `npm test`); an alias remains optional and may be added incidentally in a future tooling update.
+
+**Why.** The commit flow and the history rules lived only in legacy docs; the root docs must be the single source of truth. One-file-per-commit does not fit the spec → implementation → review → state flow.
+
+**Rejected.** Reviving one-file-per-commit (splits atomic implementations); rewriting historical specs in place (destroys the review trail); adding a `check:invariants` alias now (no value while `npm test` covers it).

@@ -3,7 +3,7 @@
  * Здесь можно трогать файловую систему и часы системы — это не ядро.
  * Деньги отчёт читает из книги проводок, а не из отдельных счётчиков.
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import process from 'node:process';
 
@@ -18,6 +18,12 @@ import {
 } from '../core/ledger';
 import type { CoreScenario } from '../core/types';
 import { createWorld, stateHash, step, type World } from '../core/world';
+import {
+  createStage2World,
+  stage2StateHash,
+  stepStage2,
+  type Stage2Scenario,
+} from '../core/stage2';
 import {
   createPrototypeWorld,
   PLAYER_ACCOUNT_ID,
@@ -83,8 +89,23 @@ function parseArgs(argv: string[]): CliArgs {
   return args;
 }
 
+const SCENARIO_DIR = resolve('data/scenarios');
+const SCENARIO_SUFFIX = '.json';
+
+/** Имена доступных сценариев: файлы *.json из каталога, по возрастанию. */
+function availableScenarios(dir: string): string[] {
+  return readdirSync(dir)
+    .filter((entry) => entry.endsWith(SCENARIO_SUFFIX))
+    .map((entry) => entry.slice(0, -SCENARIO_SUFFIX.length))
+    .sort();
+}
+
 function loadScenario(name: string): unknown {
-  const path = resolve('data/scenarios', `${name}.json`);
+  const path = resolve(SCENARIO_DIR, `${name}${SCENARIO_SUFFIX}`);
+  if (!existsSync(path)) {
+    const names = availableScenarios(SCENARIO_DIR);
+    throw new Error(`Scenario not found: ${name}\nAvailable scenarios: ${names.join(', ')}`);
+  }
   const raw = readFileSync(path, 'utf8');
   return JSON.parse(raw) as unknown;
 }
@@ -94,7 +115,24 @@ function isPrototypeScenario(value: unknown): value is PrototypeScenario {
   return Array.isArray((value as { markets?: unknown }).markets);
 }
 
+function isStage2Scenario(value: unknown): value is Stage2Scenario {
+  if (typeof value !== 'object' || value === null) return false;
+  return Array.isArray((value as { enterprises?: unknown }).enterprises);
+}
+
 function createSimulation(scenario: unknown, seed: number): Simulation {
+  if (isStage2Scenario(scenario)) {
+    const world = createStage2World(scenario, seed);
+    return {
+      world,
+      // Боты — система реестра №1, поэтому шаг один: stepStage2.
+      step: () => {
+        stepStage2(world);
+      },
+      hash: () => stage2StateHash(world),
+    };
+  }
+
   if (isPrototypeScenario(scenario)) {
     const world = createPrototypeWorld(scenario, seed);
     return {

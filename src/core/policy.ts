@@ -8,7 +8,15 @@
 import { compareId } from './energy';
 import { balance } from './ledger';
 import { stockOf, storageLimit, type Enterprise } from './enterprise';
-import { applyAction, type PlaceOrderAction, type ActionWorld } from './action';
+import { planetAsk, planetBid } from './planet';
+import {
+  applyAction,
+  type PlaceOrderAction,
+  type PlanetBuyAction,
+  type PlanetSellAction,
+  type ActionWorld,
+} from './action';
+import type { OrderSide } from './market';
 
 /** Правило по одному товару: роль покупателя и/или продавца. */
 export interface BotPolicyGood {
@@ -33,6 +41,18 @@ export interface BotWorld extends ActionWorld {
   /** Политики по id предприятия. */
   readonly policies: ReadonlyMap<string, BotPolicy>;
 }
+
+/**
+ * Решение бота: рыночная заявка или действие планеты (spec planet-anchor).
+ *
+ * У действий планеты поле товара называется `goodId` (D3/D4), а стороны нет
+ * вовсе — сторона задана типом. Необязательные `good`/`side` в типе нужны
+ * только для совместимости с существующими вызовами, которые читают решение
+ * как заявку (tests/policy.test.ts: action.good, action.side): в самих
+ * действиях планеты этих полей нет.
+ */
+export type BotDecision = (PlaceOrderAction | PlanetSellAction | PlanetBuyAction) &
+  Readonly<{ good?: string; side?: OrderSide }>;
 
 /**
  * Валидирует политику предприятия.
@@ -112,20 +132,28 @@ export function validatePolicy(
  * Решает действия бота для одного предприятия.
  * Чистая функция: не мутирует мир, не использует случайность.
  * Товары перебираются по возрастанию id (compareId).
- * Возвращает только выполнимые заявки (PlaceOrderAction[]).
+ * Возвращает только выполнимые действия: рыночные заявки и, если в мире есть
+ * планета, действия планеты вместо заявки в тех же ветках (spec planet-anchor):
+ * - ветка продажи: если bid планеты выше локальной цены рынка — planet_sell
+ *   на весь запас сверх reserve вместо рыночной продажи;
+ * - ветка покупки: если ask планеты ниже локальной цены рынка — planet_buy на
+ *   min(место на складе, floor(деньги / ask)) вместо рыночной покупки.
+ * Без планеты (world.planet пуст или null) решение байт в байт как раньше.
  */
 export function decideBotActions(
   world: BotWorld,
   enterprise: Enterprise,
   policy: BotPolicy,
-): PlaceOrderAction[] {
-  const actions: PlaceOrderAction[] = [];
+): BotDecision[] {
+  const actions: BotDecision[] = [];
   let remainingMoney = balance(world.ledger, enterprise.accountId);
 
   // Товары по возрастанию id
   const sortedGoods = [...policy.goods].sort((a, b) => compareId(a.good, b.good));
   // Цены берутся с рынка острова предприятия (GEO-04); рынка нет — цен нет.
   const market = world.markets.get(enterprise.island);
+  // Планета (spec planet-anchor); нет секции planet — null и хук не работает.
+  const planet = world.planet ?? null;
 
   for (const rule of sortedGoods) {
     const good = rule.good;
@@ -139,30 +167,51 @@ export function decideBotActions(
     if (rule.buyUpTo !== undefined) {
       const buyUpTo = rule.buyUpTo;
       if (currentStock < buyUpTo) {
-        let qty = buyUpTo - currentStock;
+        // Планета (spec planet-anchor, D5): если ask планеты дешевле цены
+        // рынка — покупка у планеты ВМЕСТО рыночной заявки. Количество
+        // ограничено только местом и деньгами, а не buyUpTo − запас.
+        const ask = planet === null ? 0 : planetAsk(planet, good);
+        if (planet !== null && ask >= 1 && ask < marketPrice) {
+          const limit = storageLimit(enterprise, good);
+          const room =
+            limit === Number.POSITIVE_INFINITY ? Number.POSITIVE_INFINITY : limit - currentStock;
+          const maxByMoney = Math.floor(remainingMoney / ask);
+          const qty = Math.min(room, maxByMoney);
+          if (qty >= 1) {
+            actions.push({
+              type: 'planet_buy',
+              enterpriseId: enterprise.id,
+              goodId: good,
+              quantity: qty,
+            });
+            remainingMoney -= qty * ask;
+          }
+        } else {
+          let qty = buyUpTo - currentStock;
 
-        // Урезаем по месту на складе
-        const limit = storageLimit(enterprise, good);
-        if (limit !== Number.POSITIVE_INFINITY) {
-          const space = limit - currentStock;
-          if (space <= 0) continue;
-          if (qty > space) qty = space;
-        }
+          // Урезаем по месту на складе
+          const limit = storageLimit(enterprise, good);
+          if (limit !== Number.POSITIVE_INFINITY) {
+            const space = limit - currentStock;
+            if (space <= 0) continue;
+            if (qty > space) qty = space;
+          }
 
-        // Урезаем по деньгам
-        const maxByMoney = Math.floor(remainingMoney / marketPrice);
-        if (maxByMoney <= 0) continue;
-        if (qty > maxByMoney) qty = maxByMoney;
+          // Урезаем по деньгам
+          const maxByMoney = Math.floor(remainingMoney / marketPrice);
+          if (maxByMoney <= 0) continue;
+          if (qty > maxByMoney) qty = maxByMoney;
 
-        if (qty > 0) {
-          actions.push({
-            type: 'placeOrder',
-            enterpriseId: enterprise.id,
-            good,
-            side: 'buy',
-            quantity: qty,
-          });
-          remainingMoney -= qty * marketPrice;
+          if (qty > 0) {
+            actions.push({
+              type: 'placeOrder',
+              enterpriseId: enterprise.id,
+              good,
+              side: 'buy',
+              quantity: qty,
+            });
+            remainingMoney -= qty * marketPrice;
+          }
         }
       }
     }
@@ -174,13 +223,25 @@ export function decideBotActions(
       if (currentStock > sellAbove) {
         const qty = currentStock - reserve;
         if (qty > 0) {
-          actions.push({
-            type: 'placeOrder',
-            enterpriseId: enterprise.id,
-            good,
-            side: 'sell',
-            quantity: qty,
-          });
+          // Планета (spec planet-anchor, D5): если bid планеты выше цены рынка —
+          // продажа планете ВМЕСТО рыночной заявки. Ветка та же, что и раньше
+          // (запас > sellAbove), поэтому поведение без планеты не меняется.
+          if (planet !== null && planetBid(planet, good) > marketPrice) {
+            actions.push({
+              type: 'planet_sell',
+              enterpriseId: enterprise.id,
+              goodId: good,
+              quantity: qty,
+            });
+          } else {
+            actions.push({
+              type: 'placeOrder',
+              enterpriseId: enterprise.id,
+              good,
+              side: 'sell',
+              quantity: qty,
+            });
+          }
         }
       }
     }
@@ -191,7 +252,8 @@ export function decideBotActions(
 
 /**
  * Один шаг всех ботов: предприятия по возрастанию id, у кого есть политика.
- * Для каждого вызывает decideBotActions и применяет каждое действие через applyAction.
+ * Для каждого вызывает decideBotActions и применяет каждое действие (рыночную
+ * заявку или действие планеты — одинаково, через applyAction).
  * Возвращает число применённых действий. Исключений не бросает.
  */
 export function stepBots(world: BotWorld): number {

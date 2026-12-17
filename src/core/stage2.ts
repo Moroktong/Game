@@ -84,6 +84,7 @@ import {
   type FreightConfig,
   type FreightContract,
 } from './freight';
+import { parsePlanet, planetCanonical, type Planet, type PlanetConfig } from './planet';
 
 /** Начальный счёт сценария: открывается эмиссией из mint. */
 export interface Stage2AccountConfig {
@@ -170,6 +171,12 @@ export interface Stage2Scenario extends CoreScenario {
    * реестре мира нет и шаг идёт байт в байт как раньше.
    */
   readonly freight?: FreightConfig;
+  /**
+   * Планета (spec planet-anchor): премия и ставки по товарам. Не задано —
+   * планеты в мире нет (world.planet === null), планетных действий и ключа
+   * `planet` в каноническом состоянии нет, шаг идёт байт в байт как раньше.
+   */
+  readonly planet?: PlanetConfig;
 }
 
 /**
@@ -230,6 +237,13 @@ export interface Stage2World extends BotWorld {
    * Временное поле: в каноническое состояние (stage2CanonicalState) не входит.
    */
   readonly freightConfig?: FreightConfig;
+  /**
+   * Планета (spec planet-anchor): особый контрагент вне реестра предприятий,
+   * без счёта и без острова; null — секции planet в сценарии нет. В
+   * каноническое состояние входит условным ключом `planet` после
+   * `shipPositions` и только при наличии планеты.
+   */
+  readonly planet: Planet | null;
 }
 
 /** Проверяет, что целое число положительное (для количества, цены, периода). */
@@ -559,6 +573,15 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
       : validateFreight(scenario.id, scenario.freight, enterprises, goodIds, geography);
   const shipPositions = freight === undefined ? undefined : createShipPositions(enterprises);
 
+  // Планета (spec planet-anchor): необязательная секция. Нет секции — планеты
+  // в мире нет (planet === null), планетных действий и ключа `planet` в
+  // каноническом состоянии нет, и шаг идёт байт в байт как раньше. Секция есть —
+  // разбор и проверка в planet.ts, ставки по товарам — там же.
+  const planet =
+    scenario.planet === undefined
+      ? null
+      : parsePlanet(scenario.id, scenario.planet, scenario.goods);
+
   let systems: readonly MechanicsSystem[] = shareSystem
     ? [...DEFAULT_SYSTEMS, shareSystem]
     : DEFAULT_SYSTEMS;
@@ -582,6 +605,7 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
     freight,
     shipPositions,
     freightConfig: scenario.freight,
+    planet,
     systems,
   };
 }
@@ -846,7 +870,9 @@ function compareOrder(left: Order, right: Order): number {
  * после contracts и только когда не пусты: сначала реестр месторождений
  * `deposits` (spec geo-frontier), затем реестр долей `ownership`. После них —
  * условные ключи грузоперевозок (spec geo-freight): `freight` и `shipPositions`,
- * оба есть ровно тогда, когда в сценарии есть секция freight. Сценарий,
+ * оба есть ровно тогда, когда в сценарии есть секция freight. Последним идёт
+ * условный ключ планеты `planet` (spec planet-anchor): он есть ровно тогда,
+ * когда в сценарии есть секция planet, и стоит после `shipPositions`. Сценарий,
  * источники энергии и география — неизменяемый вход, в хеш не входят.
  *
  * Форма цен и заявок зависит от мира: без островов — `[good, price]` и
@@ -977,6 +1003,15 @@ export function stage2CanonicalState(world: Stage2World): string {
       ([a], [b]) => compareId(a, b),
     );
     canonical.shipPositions = positions.map(([ship, island]) => [ship, island]);
+  }
+
+  // Планета (spec planet-anchor) входит в каноническое состояние только при
+  // наличии планеты в мире: у сценариев без секции planet ключа нет вовсе и
+  // хеши не меняются. Ключ идёт последним — после shipPositions; значение —
+  // пары [goodId, received] только для товаров с received > 0, по id товара.
+  // premiumBp, bidStart и risePerUnit — конфигурация, в хеш не входят.
+  if (world.planet !== null) {
+    canonical.planet = planetCanonical(world.planet);
   }
 
   return JSON.stringify(canonical);

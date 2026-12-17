@@ -1039,3 +1039,84 @@ byte-identical.
 timeouts, cancellation and partial delivery; multi-leg routes and transshipment; ship fuel, energy
 or wear; cargo insurance and piracy; freight price discovery (the fee is a scenario rate); the
 freight UI.
+
+## ADR 36: planet-anchor (PLN) — planet outside the registry, emission buy leg, burn sell leg
+
+**Status.** Accepted by the architect spec `spec/planet-anchor.md` (base `f4f319c`); implementation
+on branch `work/planet-anchor`.
+
+**D1. The planet is a special counterparty outside the enterprise registry, with no account.**
+A scenario MAY declare `planet: {premiumBp?, goods?: [{id, bidStart?, risePerUnit?}]}`. Missing
+section → `world.planet === null` and behavior byte-identical to before. The planet has no ledger
+account, no island/location check, is not an enterprise and never enters ownership or market
+machinery: it trades with any enterprise on any island. The planet trades ALL declared goods;
+unlisted goods use `bidStart = good.basePrice`, `risePerUnit = 0`. `premiumBp` defaults to `2000`
+(owner canon C1/C2/C3; configurable for scenario experiments) and must be an integer `>= 0`.
+
+**D2. Prices are integer-only and derived on demand; `received` is the only mutable planet state.**
+`bid(g) = bidStart(g) + received(g) × risePerUnit(g)` (monotone non-decreasing, no ceiling, no
+stop); `ask(g) = bid(g) + ceil(bid(g) × premiumBp / 10000)` with
+`ceil(a / b) = floor((a + b − 1) / b)`. No RNG, no new LegacySystem, no cached price state.
+
+**D3. Planet BUYS from an enterprise = emission; action `planet_sell`.**
+Guards run before any posting: `world.planet !== null`, enterprise exists, good exists,
+`quantity >= 1`, enterprise stock `>= quantity`, `quantity × bid(g) >= 1`; failures return
+`planet.*` with no state change. Effect:
+`post(mint → enterprise.accountId, quantity × bid(g), 'emission')` — legal because the source is
+mint and the reason is emission (mint may go negative). If `post` returns false →
+`planet.post_failed` with no state change. On success `received[g] += quantity` and the
+enterprise's stock decreases by quantity.
+
+**D4. Planet SELLS to an enterprise = burn; action `planet_buy`.**
+Guards: `world.planet !== null`, enterprise exists, good exists, `quantity >= 1`,
+`quantity × ask(g) >= 1`, enterprise balance `>= quantity × ask(g)`, storage room `>= quantity`
+(failures: `planet.no_money`, `planet.no_room`, etc., no state change). Effect:
+`post(enterprise.accountId → mint, quantity × ask(g), 'market_pay')` — posting TO mint with a
+non-emission reason is legal in the existing ledger; the mint balance rises (less negative), so net
+emitted money decreases and money leaves circulation. On success enterprise stock increases by
+quantity; `received` is UNCHANGED (the bid rises only from units the planet has bought, never from
+its own sales).
+
+**Posting-reason stretch and deferred item (owner-merge).** The burn leg intentionally reuses the
+existing reason `market_pay` («Оплата сделки на рынке») because introducing a dedicated
+`planet_pay` reason requires touching protected paths (`src/core/ledger.ts`, reason validation,
+`data/rules/posting-reasons.json`, `tests/ledger.test.ts`). That is a deliberate stretch recorded
+here as an owner-merge follow-up: add `planet_pay` when protected files may be changed.
+
+**D5. Policy hook is replace-not-add inside the existing per-good branches.**
+When `world.planet !== null`, in `decideBotActions`:
+- sell branch (existing condition `stock > sellAbove`): if `bid(g) > local market price`, emit
+  `planet_sell` for `stock − reserve` (if `> 0`) INSTEAD of the market sell order;
+- buy branch (existing condition `stock < buyUpTo`): if `ask(g) < local market price` (and
+  `ask(g) >= 1`), emit `planet_buy` for
+  `min(storage room, floor(balance / ask(g)))` (if `>= 1`) INSTEAD of the market buy order. The
+  planet-buy quantity is bounded only by room and balance, NOT by `buyUpTo − stock` (owner-approved:
+  a cheap planet is drained to capacity).
+With `world.planet === null`, `decideBotActions` output is byte-identical to before. `stepBots`
+forwards both planet actions through the same `applyAction` path as other actions.
+
+**D6. Canonical state: conditional key `planet` appended last after `shipPositions`.**
+Key order: `…, contracts, deposits, ownership, freight, shipPositions, planet`. Present iff
+`world.planet !== null` (even when empty `[]`); value is `[goodId, received]` tuples only for goods
+with `received > 0`, sorted by goodId. `premiumBp`, `bidStart` and `risePerUnit` are config and not
+hashed. Old scenarios have no key and keep all existing hashes.
+
+**D7. Scenario `data/scenarios/stage2-planet.json` (seed 42, 50 ticks) — calibration.**
+Ore market price crashes below the planet bid; planet emission postings begin on tick 3 and
+`received(ore)` reaches 530 by tick 50. Bots buy food from the planet (ask 120 below local price
+500), exercising the `market_pay` burn leg to mint. Zero rejected postings across the run. Frozen
+hash: `81f9b6c8` (`tests/planet.test.ts`). Note: spec §3/D5 parenthetical describes `sellAbove` as
+a price threshold, but the existing policy branch (preserved byte-identically) fires on
+`stock > sellAbove`; the hook follows the existing branch condition.
+
+**Verification.** `npm run typecheck` clean; `npm test` 35 files / 465 tests green (28 of them in
+the new `tests/planet.test.ts`); `npm run verify` all 5 steps ok with `stateHash: e330a76c,
+7f18f2ed`. All six golden hashes (`e330a76c`, `7f18f2ed`, `9ac6efb1`, `5c308457`, `ba69e527`,
+`8c8787ad`) and every liveness pin (`8c8787ad` stage2-live, `9276d099` stage2-corp, `f5c4cebb`
+stage2-shares, `69d95c8f` / `859d40c1` stage2-islands/deadzone, `a5ee7979` / `57686967`
+stage2-frontier, `6a6dab5c` / `209307ea` stage2-boom, `1ae69e00` / `76f58e7a` stage2-money) and
+the freight frozen hash `fdf5b79d` stayed byte-identical.
+
+**Deferred.** Dedicated `planet_pay` reason (owner-merge, needs protected ledger/reason files);
+planet UI/CLI scenario presentation; multiple planets or location-scoped planets; planet inventory
+and logistics; dynamic premium; planet-driven price discovery.

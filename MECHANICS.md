@@ -447,6 +447,63 @@ Sources: `src/core/freight.ts`, `src/core/enterprise.ts` (`ShipModule`), `src/co
   scenario has a `freight` section, even when the contract array is empty; scenarios without the
   section hash byte-identically to before.
 
+## Planet (spec planet-anchor)
+
+Sources: `src/core/planet.ts`, `src/core/action.ts`, `src/core/policy.ts`,
+`src/core/stage2.ts`, `data/scenarios/stage2-planet.json`.
+
+- Optional scenario section `planet: {premiumBp?, goods?: [{id, bidStart?, risePerUnit?}]}`.
+  `premiumBp` is an integer `>= 0` (default `2000`); `goods` entries must reference a declared
+  good, with no duplicates, and `bidStart` / `risePerUnit` integers `>= 0` (defaults:
+  `good.basePrice` and `0`). The planet trades EVERY declared good. Missing section means
+  `world.planet === null`, no planet actions, no policy hook and no `planet` canonical key:
+  existing scenarios stay byte-identical.
+- The planet is a special counterparty OUTSIDE the enterprise registry with NO account of its
+  own: no ledger account, no island/location checks, never in ownership or market logic. It can
+  trade with any enterprise on any island.
+- Formulas use integer arithmetic only, with no randomness:
+  `bid(g) = bidStart(g) + received(g) × risePerUnit(g)`;
+  `ask(g) = bid(g) + ceil(bid(g) × premiumBp / 10000)`, where
+  `ceil(a / b) = floor((a + b − 1) / b)`. `received` (cumulative units the planet has BOUGHT from
+  enterprises) is the ONLY mutable planet state; the planet's own sales never change it. There
+  is no ceiling and no stop on `bid` (owner canon C3).
+- `planet_sell` (enterprise sells to the planet = EMISSION). Guards before any posting:
+  `planet.no_planet`, `planet.unknown_enterprise`, `planet.unknown_good`, `planet.bad_quantity`,
+  `planet.no_stock` (enterprise stock < quantity), `planet.zero_amount`
+  (quantity × bid < 1). Effect:
+  `post(mint → enterprise.account, quantity × bid(g), 'emission')` (the mint may go negative);
+  if the posting fails → `planet.post_failed` with no state change; on success
+  `received[g] += quantity` and enterprise stock `-= quantity`. Money is created.
+- `planet_buy` (enterprise buys from the planet = BURN). Guards before any posting:
+  `planet.no_planet`, `planet.unknown_enterprise`, `planet.unknown_good`, `planet.bad_quantity`,
+  `planet.zero_amount` (quantity × ask < 1), `planet.no_money` (balance < quantity × ask),
+  `planet.no_room` (storage room < quantity). Effect:
+  `post(enterprise.account → mint, quantity × ask(g), 'market_pay')` (posting TO mint with a
+  non-emission reason is legal); if the posting fails → `planet.post_failed` with no state
+  change; on success enterprise stock `+= quantity` and `received` is UNCHANGED. The mint balance
+  rises (less negative), so net emitted money decreases: money leaves circulation. `market_pay`
+  is an intentional stretch (closest existing reason); a dedicated `planet_pay` reason is
+  deferred because it needs protected ledger/reason files (owner-merge item).
+- Policy hook inside the existing per-good branches of `decideBotActions` (no new triggers):
+  the sell branch (existing condition `stock > sellAbove`) emits `planet_sell` for
+  `stock − reserve` when `bid(g) > local market price`, INSTEAD of the market sell order; the
+  buy branch (existing condition `stock < buyUpTo`) emits `planet_buy` for
+  `min(storage room, floor(balance / ask(g)))` when `ask(g) < local market price` (and
+  `ask(g) >= 1`), INSTEAD of the market buy order. Planet-buy quantity is bounded by room and
+  balance only, NOT by `buyUpTo − stock` (a cheap planet is drained to capacity). The local
+  market price is exactly the accessor/value the existing branch reads for the good on the bot's
+  island in the same tick. Without a planet, `decideBotActions` output is byte-identical to
+  before. `stepBots` forwards both planet actions through the same `applyAction` path.
+- Canonical state: conditional key `planet` appended LAST, after `shipPositions`; value is the
+  array of `[goodId, received]` tuples for goods with `received > 0`, sorted by goodId. The key
+  is present iff `world.planet !== null` (even when its array is empty `[]`). `premiumBp`,
+  `bidStart` and `risePerUnit` are configuration, not canonical state. Old scenarios have no key.
+- Scenario `data/scenarios/stage2-planet.json` (seed 42, 50 ticks): the ore price falls below
+  the planet bid, so planet emission postings start on tick 3 and `received(ore)` reaches 530 by
+  tick 50; bots buy food from the planet at ask 120 below the local price 500, exercising the
+  `market_pay` burn leg to mint. Zero rejected postings; frozen hash `81f9b6c8`
+  (`tests/planet.test.ts`).
+
 ## Ownership register
 
 Source: `src/core/ownership.ts`.
@@ -537,13 +594,19 @@ Source: `src/core/action.ts`.
 - `applyAction(world, action): ActionResult` where `ActionResult = { ok: boolean, reason: ActionReason }`.
   Every player and bot action goes through it; it never throws (a `try/catch` maps any malformed
   input to `bad_action`).
-- The reason set is a closed union of **14 codes**: `ok` plus 13 rejection codes:
-  `unknown_action`, `bad_action`, `unknown_enterprise`, `unknown_account`, `unknown_good`,
+- The reason set is a closed union of **23 codes**: `ok` plus 13 legacy rejection codes
+  (`unknown_action`, `bad_action`, `unknown_enterprise`, `unknown_account`, `unknown_good`,
   `bad_quantity`, `bad_side`, `bad_contract`, `same_party`, `self_trade`, `no_money`, `no_goods`,
-  `no_space`.
+  `no_space`) and 9 planet rejection codes (`planet.no_planet`, `planet.unknown_enterprise`,
+  `planet.unknown_good`, `planet.bad_quantity`, `planet.no_stock`, `planet.zero_amount`,
+  `planet.no_money`, `planet.no_room`, `planet.post_failed`).
 - Actions are plain serialisable data (JSON). Current actions: `placeOrder`
-  (`enterpriseId`, `good`, `side`, `quantity`) and `createContract`
-  (`from`, `to`, `good`, `quantityPerPeriod`, `pricePerUnit`, `periodTicks`, `totalPayments?`).
+  (`enterpriseId`, `good`, `side`, `quantity`), `createContract`
+  (`from`, `to`, `good`, `quantityPerPeriod`, `pricePerUnit`, `periodTicks`, `totalPayments?`),
+  `planet_sell` (`enterpriseId`, `goodId`, `quantity`) and `planet_buy`
+  (`enterpriseId`, `goodId`, `quantity`). Planet guards and effects live in `src/core/planet.ts`
+  and are invoked from `applyAction`; `planet_sell` posts emission from mint, `planet_buy` posts
+  `market_pay` to mint (see `## Planet`).
 - All conditions are checked before any mutation; a rejected action leaves the world unchanged.
 - `placeOrder` checks the enterprise, the side, a positive integer quantity, the good, the account,
   self-trading (an existing opposite-side order of the same enterprise and good), and for a buy the
@@ -567,7 +630,7 @@ Closed list `POSTING_REASONS` in `src/core/ledger.ts` (mirrored by `data/rules/p
 | `trade_fee` | trade commission (prototype) |
 | `tax` | market sale tax (stage 2 sinks); ship tax (prototype) |
 | `upkeep` | enterprise upkeep per tick (stage 2 sinks); fleet upkeep (prototype) |
-| `market_pay` | market trade payment (stage 2 market) |
+| `market_pay` | market trade payment (stage 2 market); planet burn-leg payment to mint |
 | `contract_pay` | contract period payment |
 | `energy_pay` | payment for consumed power (stage 2 sinks) |
 
@@ -614,6 +677,13 @@ declared, `quantity >= 1`, `pricePerUnit >= 1`, `feePerUnit >= 0`, `departTick >
 `islandDistance(from.island, to.island)` must exist and a ship may carry at most one seeded
 contract; any violation throws `freight: сценарий "…" …`. Omitted `freight` means no `ships` system
 in the world registry and no `freight` / `shipPositions` canonical keys.
+
+A stage2 scenario MAY also define a top-level `planet` object
+`{premiumBp?, goods?: [{id, bidStart?, risePerUnit?}]}` (`PlanetConfig`). `premiumBp` defaults
+to `2000`; each goods row must reference a declared good and appear at most once;
+`premiumBp`, `bidStart` and `risePerUnit` must be integers `>= 0`. Any violation throws
+`stage2: сценарий "…" planet…`. Omitted `planet` means `world.planet === null` and no `planet`
+canonical key.
 
 ## Metrics
 
@@ -682,6 +752,11 @@ opt-in and transient, and the two new canonical keys (`freight`, `shipPositions`
 scenarios with a `freight` section. The new scenario `stage2-freight` pins its own hash in
 `tests/freight.test.ts` (seed 42, 300 ticks, `fdf5b79d`) separately.
 
+Spec `planet-anchor` (planet) also leaves all six hashes and every existing liveness/freight pin
+**unchanged**: the conditional canonical key `planet` is appended last only when the scenario has
+a `planet` section, and the policy hook is a pure conditional. The new scenario `stage2-planet`
+pins its own hash in `tests/planet.test.ts` (seed 42, 50 ticks, `81f9b6c8`) separately.
+
 ## Invariants
 
 - The sum of all balances, including `mint`, is `0` (`totalMoney(ledger) === 0`); `checkInvariant`
@@ -704,6 +779,10 @@ scenarios with a `freight` section. The new scenario `stage2-freight` pins its o
   supplier at departure and enters the receiver at arrival, never a ship's own stock), money for
   goods and freight is posted only on arrival (`contract_pay`), and a ship's position changes only
   by a delivery.
+- Planet invariants: the planet has no account and never enters the enterprise registry; its
+  `received[g]` changes only by the exact quantity of a successful `planet_sell`, never by
+  `planet_buy`; bid/ask are derived purely from `received` and integer config; every guard runs
+  before `post`, and a failed posting changes neither stock nor `received`.
 - `src/core` is pure: no DOM, `Date.now`, `new Date`, `Math.random`, timers, `process`, `fetch`,
   `node:fs`, and no import of `src/prototype` (`tests/purity.test.ts`).
 

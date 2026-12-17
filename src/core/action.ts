@@ -8,6 +8,12 @@
  * - `placeOrder` — заявка предприятия на рынок системы;
  * - `createContract` — контракт поставки между двумя предприятиями.
  *
+ * Действия планеты (spec planet-anchor): `planet_sell` — предприятие продаёт
+ * товар планете (планета платит эмиссией со счёта mint), `planet_buy` —
+ * покупает у планеты (платёж на счёт mint, деньги уходят из оборота).
+ * Формулы, проверки и изменение склада — в src/core/planet.ts; здесь только
+ * разбор действия и отказ с причиной `planet.*`.
+ *
  * Заявка уходит только на рынок своего острова (GEO-04): предприятие торгует
  * там, где стоит, и цену берёт с того же рынка.
  *
@@ -15,8 +21,9 @@
  * - `applyAction` не бросает исключений: отклонённое действие возвращает
  *   `{ ok: false, reason }` и не меняет мир;
  * - все условия проверяются ДО изменения, как в сделке рынка и контракта;
- * - слой: action читает market, contracts, enterprise и книгу; никто из них
- *   не импортирует action;
+ * - слой: action читает market, contracts, enterprise, планету и книгу;
+ *   никто из них не импортирует action значениями (planet.ts берёт из него
+ *   только типы действий);
  * - случайности и часов в файле нет: результат зависит только от состояния
  *   мира и самого действия, поэтому одинаковый seed и одинаковый список
  *   действий дают одинаковое состояние.
@@ -25,6 +32,12 @@ import { balance } from './ledger';
 import { stockOf, storageLimit, type Enterprise } from './enterprise';
 import { submitOrder, type Market, type OrderSide } from './market';
 import { createContract, PERPETUAL, type Contract } from './contracts';
+import {
+  applyPlanetBuy,
+  applyPlanetSell,
+  type Planet,
+  type PlanetReason,
+} from './planet';
 import type { World } from './world';
 
 /**
@@ -38,6 +51,12 @@ export interface ActionWorld extends World {
   readonly enterprises: readonly Enterprise[];
   /** Контракты поставки; новые действия дописывают сюда. */
   readonly contracts: Contract[];
+  /**
+   * Планета (spec planet-anchor): особый контрагент вне реестра предприятий,
+   * без счёта и без острова. Не задана или null — секции planet в сценарии
+   * нет, и любое планетное действие отклоняется с 'planet.no_planet'.
+   */
+  readonly planet?: Planet | null;
 }
 
 /** Заявка предприятия на рынок системы. */
@@ -72,7 +91,35 @@ export interface CreateContractAction {
   readonly totalPayments?: number;
 }
 
-export type Action = PlaceOrderAction | CreateContractAction;
+/**
+ * Продажа предприятия планете: планета покупает товар и платит эмиссией
+ * со счёта mint (spec planet-anchor, D3).
+ */
+export interface PlanetSellAction {
+  readonly type: 'planet_sell';
+  /** id предприятия-продавца. */
+  readonly enterpriseId: string;
+  /** id товара. */
+  readonly goodId: string;
+  /** Количество товара (целое, > 0). */
+  readonly quantity: number;
+}
+
+/**
+ * Покупка предприятия у планеты: предприятие платит на счёт mint с причиной
+ * 'market_pay' — деньги уходят из оборота (spec planet-anchor, D4).
+ */
+export interface PlanetBuyAction {
+  readonly type: 'planet_buy';
+  /** id предприятия-покупателя. */
+  readonly enterpriseId: string;
+  /** id товара. */
+  readonly goodId: string;
+  /** Количество товара (целое, > 0). */
+  readonly quantity: number;
+}
+
+export type Action = PlaceOrderAction | CreateContractAction | PlanetSellAction | PlanetBuyAction;
 
 /** Причина отклонения действия. 'ok' — действие применено. */
 export type ActionReason =
@@ -89,7 +136,8 @@ export type ActionReason =
   | 'self_trade'
   | 'no_money'
   | 'no_goods'
-  | 'no_space';
+  | 'no_space'
+  | PlanetReason;
 
 /** Результат действия: либо применено, либо отклонено с причиной. */
 export interface ActionResult {
@@ -207,6 +255,14 @@ export function applyAction(world: ActionWorld, action: Action): ActionResult {
         return applyPlaceOrder(world, action);
       case 'createContract':
         return applyCreateContract(world, action);
+      case 'planet_sell': {
+        const outcome = applyPlanetSell(world, action);
+        return outcome.ok ? ok() : reject(outcome.reason);
+      }
+      case 'planet_buy': {
+        const outcome = applyPlanetBuy(world, action);
+        return outcome.ok ? ok() : reject(outcome.reason);
+      }
       default:
         return reject('unknown_action');
     }

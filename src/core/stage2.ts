@@ -77,6 +77,7 @@ import {
   type Ownership,
 } from './ownership';
 import { createShareMarketSystem, type ShareMarketConfig } from './shares';
+import { createDeposit, type Deposit, type DepositConfig } from './deposits';
 
 /** Начальный счёт сценария: открывается эмиссией из mint. */
 export interface Stage2AccountConfig {
@@ -119,6 +120,9 @@ export interface OwnershipRow {
   readonly bp: number;
 }
 
+/** Месторождение из сценария: поля как у DepositConfig (src/core/deposits.ts). */
+export type Stage2DepositConfig = DepositConfig;
+
 /** Данные сценария этапа 2: ядро плюс товары, счета, предприятия и договоры. */
 export interface Stage2Scenario extends CoreScenario {
   readonly goods: readonly GoodConfig[];
@@ -126,6 +130,12 @@ export interface Stage2Scenario extends CoreScenario {
   readonly enterprises: readonly Stage2EnterpriseConfig[];
   /** Договоры, засеваемые при создании мира; не задано — контрактов нет. */
   readonly contracts?: readonly Stage2ContractConfig[];
+  /**
+   * Месторождения островов (spec geo-frontier): остров, товар, начальная и
+   * минимальная отдача, шаг падения. Не задано — месторождений нет и шаг
+   * идёт байт в байт как раньше.
+   */
+  readonly deposits?: readonly Stage2DepositConfig[];
   /** Ставки экономических стоков; не задано — стоки выключены. */
   readonly sinks?: SinkRatesInput;
   /**
@@ -170,6 +180,12 @@ export interface Stage2World extends BotWorld {
    * но включает островную форму канонических кортежей цен и заявок.
    */
   readonly geography: Geography | null;
+  /**
+   * Месторождения мира, отсортированные по (остров, товар); без секции
+   * deposits — пустой массив. В каноническое состояние входит условным ключом
+   * `deposits` только при наличии хотя бы одного месторождения.
+   */
+  readonly deposits: readonly Deposit[];
   /**
    * Мощность, потреблённая предприятиями за текущий тик (id предприятия → мощность).
    * Временное поле: в каноническое состояние (stage2CanonicalState) не входит.
@@ -409,6 +425,66 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
     );
   }
 
+  // Месторождения (spec geo-frontier): остров и товар объявлены, отдача — целые
+  // числа, пара (остров, товар) единственная. Проверка идёт после контрактов и
+  // до реестра долей; мир хранит месторождения по (остров, товар).
+  const deposits: Deposit[] = [];
+  const depositConfigs = scenario.deposits ?? [];
+  const seenDeposits = new Set<string>();
+  for (let index = 0; index < depositConfigs.length; index += 1) {
+    const config = depositConfigs[index];
+    const label = `deposits[${index}]`;
+    if (!declaredIslands.has(config.island)) {
+      throw new Error(
+        `stage2: scenario "${scenario.id}" ${label} unknown island "${config.island}"`,
+      );
+    }
+    if (!goodIds.has(config.good)) {
+      throw new Error(`stage2: scenario "${scenario.id}" ${label} unknown good "${config.good}"`);
+    }
+    if (!isPositiveInt(config.initialYield)) {
+      throw new Error(
+        `stage2: scenario "${scenario.id}" ${label} initialYield must be a positive integer`,
+      );
+    }
+    if (!Number.isInteger(config.floorYield) || config.floorYield < 0) {
+      throw new Error(
+        `stage2: scenario "${scenario.id}" ${label} floorYield must be a non-negative integer`,
+      );
+    }
+    if (!isPositiveInt(config.decayStepUnits)) {
+      throw new Error(
+        `stage2: scenario "${scenario.id}" ${label} decayStepUnits must be a positive integer`,
+      );
+    }
+    if (config.floorYield > config.initialYield) {
+      throw new Error(
+        `stage2: scenario "${scenario.id}" ${label} floorYield (${config.floorYield}) exceeds initialYield (${config.initialYield})`,
+      );
+    }
+    const key = `${config.island}|${config.good}`;
+    if (seenDeposits.has(key)) {
+      throw new Error(
+        `stage2: scenario "${scenario.id}" ${label} duplicate deposit for island "${config.island}" good "${config.good}"`,
+      );
+    }
+    seenDeposits.add(key);
+    deposits.push(
+      createDeposit({
+        island: config.island,
+        good: config.good,
+        initialYield: config.initialYield,
+        floorYield: config.floorYield,
+        decayStepUnits: config.decayStepUnits,
+      }),
+    );
+  }
+  deposits.sort((a, b) => {
+    const byIsland = compareId(a.island, b.island);
+    if (byIsland !== 0) return byIsland;
+    return compareId(a.good, b.good);
+  });
+
   // Реестр долей: держатель и компания — объявленные предприятия;
   // issueShares отсеивает нецелые и неположительные bp, самовладение и перебор капитала.
   const ownership = createOwnership();
@@ -453,6 +529,7 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
     sources,
     policies,
     sinks,
+    deposits,
     powerConsumedThisTick: {},
     flags,
     systems: shareSystem ? [...DEFAULT_SYSTEMS, shareSystem] : DEFAULT_SYSTEMS,
@@ -621,14 +698,26 @@ function stepMarkets(world: Stage2World): void {
 
 /**
  * Система «enterprises»: предприятия по возрастанию id производят по своим
- * источникам энергии; считается мощность, потреблённая за тик.
+ * источникам энергии; считается мощность, потреблённая за тик. Каждому
+ * предприятию передаются месторождения его острова (общие для всех предприятий
+ * острова: остаток отдачи тратится в порядке возрастания id предприятий, затем
+ * id модулей — это и есть порядок обхода ниже).
  */
 function stepEnterprises(world: Stage2World): void {
   const orderedEnterprises = [...world.enterprises].sort((a, b) => compareId(a.id, b.id));
+  const depositsByIsland = new Map<string, Deposit[]>();
+  for (const deposit of world.deposits) {
+    const list = depositsByIsland.get(deposit.island);
+    if (list === undefined) {
+      depositsByIsland.set(deposit.island, [deposit]);
+    } else {
+      list.push(deposit);
+    }
+  }
   for (const enterprise of orderedEnterprises) {
     const stockBefore = { ...enterprise.stock };
     const sources = world.sources.get(enterprise.id) ?? [];
-    stepEnterprise(enterprise, sources);
+    stepEnterprise(enterprise, sources, depositsByIsland.get(enterprise.island) ?? []);
     world.powerConsumedThisTick[enterprise.id] = consumedPower(enterprise, stockBefore, sources);
   }
 }
@@ -689,14 +778,15 @@ function compareOrder(left: Order, right: Order): number {
 
 /**
  * Канонический вид динамического состояния этапа 2: тик, seed, rng, балансы,
- * проводки, цены, склады предприятий, заявки и контракты. Реестр долей идёт
- * последним ключом и только когда он не пуст. Сценарий, источники энергии и
- * география — неизменяемый вход, в хеш не входят.
+ * проводки, цены, склады предприятий, заявки и контракты. Условные ключи идут
+ * после contracts и только когда не пусты: сначала реестр месторождений
+ * `deposits` (spec geo-frontier), затем реестр долей `ownership`. Сценарий,
+ * источники энергии и география — неизменяемый вход, в хеш не входят.
  *
  * Форма цен и заявок зависит от мира: без островов — `[good, price]` и
  * `[enterpriseId, good, side, quantity]` байт в байт как раньше; в островном
  * мире — `[island, good, price]` и `[island, enterpriseId, good, side, quantity]`.
- * Новых ключей нет, порядок ключей прежний.
+ * Порядок ключей постоянный.
  */
 export function stage2CanonicalState(world: Stage2World): string {
   const ledger = world.ledger;
@@ -776,6 +866,22 @@ export function stage2CanonicalState(world: Stage2World): string {
       c.terminated,
     ]),
   };
+
+  // Реестр месторождений входит в каноническое состояние только при наличии
+  // записей: у сценариев без месторождений ключа нет вовсе и хеши не меняются.
+  // Ключ стоит после contracts и до ownership — порядок ключей постоянный.
+  if (world.deposits.length > 0) {
+    const sortedDeposits = [...world.deposits].sort((a, b) => {
+      const byIsland = compareId(a.island, b.island);
+      if (byIsland !== 0) return byIsland;
+      return compareId(a.good, b.good);
+    });
+    canonical.deposits = sortedDeposits.map((deposit) => [
+      deposit.island,
+      deposit.good,
+      deposit.cumulative,
+    ]);
+  }
 
   // Реестр долей входит в каноническое состояние только при наличии записей:
   // у сценариев без долей ключа нет вовсе и хеши не меняются.

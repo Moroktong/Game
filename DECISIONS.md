@@ -706,3 +706,84 @@ stage2-islands) stayed byte-identical. `tests/deadzone-liveness.test.ts` pins `6
 1000 ticks) and `859d40c1` (seed 43, 1000 ticks); calibration at seed 42: 1995 `market_pay` trades
 on `haven`, 1496 on `outpost`, final-tick `ore` divergence 1500 (500 vs 2000), distances 20
 (haven–outpost through `rift`), 10 (haven–rift), 10 (rift–outpost).
+
+## 30. Frontier deposits and extraction
+
+Spec `spec/geo-frontier.md` (GEO-11). Owner Q38: deposits are infinite, yield diminishes to a
+floor; the frontier undercuts the core on basic resources.
+
+**D1. Deposits are optional scenario data.** `src/core/deposits.ts` owns the contract:
+`DepositConfig = { island, good, initialYield, floorYield, decayStepUnits }`,
+`Deposit extends DepositConfig { cumulative }`, `createDeposit(config)`, `depositYield(deposit)`,
+`consumeYield(deposit, wanted)`. `Stage2Scenario.deposits?: readonly Stage2DepositConfig[]` (an
+alias of `DepositConfig`) is validated in `createStage2World` after contracts and before ownership
+(label `deposits[i]`, messages `stage2: scenario "<id>" deposits[i] ...`), and `world.deposits` is
+sorted by (island, good), `[]` when the section is absent. A scenario without an `islands` section
+declares no islands, so any deposit there is rejected as an unknown island. No new posting reason,
+no action, no RNG, no clock.
+
+**D2. Cap semantics: `min(declared, yield)`.** For a production module and output good G with
+declared Q, if the enterprise's island has a deposit for G then `actual = min(Q, yield)`, else
+`actual = Q`. The scenario keeps the declared output; the deposit only shrinks the batch. Per
+module the order is: plan outputs -> `hasInputs` -> `hasRoom(actual)` -> produce (inputs
+subtracted in full, actual outputs added); if all actual outputs are 0 the module produces nothing
+and consumes no inputs. Planning is a pure preview and the allowance is committed with
+`consumeYield` only when the module produces, so an idle module burns no cumulative (the spec's
+"compute actual outputs -> hasInputs -> hasRoom(actual) -> produce" order is kept literally:
+computing is not consuming).
+
+**D3. Shared per-island allowance in deterministic order.** One `Deposit` object per
+(island, good), shared by every module and enterprise of that island; consumed in enterprise-id
+ascending, then module-id ascending order — the existing iteration order of `stepEnterprises`.
+`stepEnterprises` builds an island -> deposits index once per tick and passes each enterprise only
+its own island's deposits; `enterprise.ts` re-checks `deposit.island === enterprise.island` so a
+foreign deposit can never cap a module. `enterprise.ts` imports `deposits.ts` (same layer, allowed
+by `tests/layers.test.ts`) — no callback parameter.
+
+**D4. Conditional canonical key `deposits`.** Array of `[island, good, cumulative]` tuples sorted
+by (island, good), placed after `contracts` and before `ownership`, present only when the scenario
+declares at least one deposit. No existing key moves, no new key for scenarios without deposits,
+so all six golden hashes and all existing liveness hashes stay byte-identical.
+
+**D5. "No local demand" is scenario data, not an engine rule.** Nothing in the engine knows about
+`kind: 'frontier'`: a market without buy orders decays the price toward `floor` through the
+ordinary price formula. The frontier scenario expresses the squeeze with policies (the extractor
+sells, nobody buys on `fringe`, the core buyer bids persistently) and with a supply contract paid
+from the core.
+
+**D6. Infinite resource, diminishing yield to a floor.** `depositYield = max(floorYield,
+initialYield - floor(cumulative / decayStepUnits))`; `consumeYield(deposit, wanted)` grants
+`min(wanted, depositYield(deposit))` and adds the granted amount to `cumulative`. The resource is
+never exhausted (owner Q38); only the per-tick allowance falls, and it never goes below
+`floorYield`. Integer arithmetic only.
+
+**New scenario `data/scenarios/stage2-frontier.json`.** Islands `core` (core) and `fringe`
+(frontier), one route of 15 ticks, one good `ore` (copied from `stage2-islands`), accounts
+`core:acc-treasury` (treasury, 0), `core:acc-miner`, `core:acc-buyer`, `core:acc-stock`,
+`fringe:acc-extractor`; enterprises `core:miner` (produces 3 ore/tick, sells above 0),
+`core:buyer` (storage 6000, buys up to 5000), `core:stock` (storage 3000, no policy),
+`fringe:extractor` (produces 10 ore/tick, sells above 2 with reserve 2); deposit on `fringe`/`ore`
+with `initialYield` 10, `floorYield` 2, `decayStepUnits` 100; perpetual contract
+`fringe:extractor -> core:stock`, 2 ore per tick at 1000. No `sources` anywhere (powerPerTick 0).
+
+**Calibration (seed 42, 1000 ticks).** Deposit cumulative 2516, final yield 2 (the floor, < 10);
+final prices `core` 2000 vs `fringe` 500 (divergence 1500); `fringe:acc-extractor` balance
+2,000,000 cents (1000 contract payments, 0 misses); `market_pay` trades per island: `core` 999,
+`fringe` 0 (no local demand); contract volume delivered 2000 ore into `core:stock`; extractor ends
+with 516 ore, buyer with 2997. Pinned hashes in `tests/frontier-liveness.test.ts`: seed 42 →
+`a5ee7979`, seed 43 → `57686967`.
+
+**Verification.** All six golden hashes (`e330a76c`, `7f18f2ed`, `9ac6efb1`, `5c308457`,
+`ba69e527`, `8c8787ad`), both `npm run verify` baselines and the existing liveness hashes
+(`8c8787ad` stage2-live, `9276d099` stage2-corp, `f5c4cebb` stage2-shares, `69d95c8f` /
+`859d40c1` stage2-islands/deadzone) stayed byte-identical.
+
+**Deviations recorded.** (1) The spec's frontier policy seed "sellAbove 0, reserve 2" is rejected
+by `validatePolicy` (`reserve > sellAbove`); the scenario uses `sellAbove 2, reserve 2`, which is
+the same intent (sell down to a reserve of 2) in a valid form. (2) `stepEnterprise` gained a third
+parameter `deposits: readonly Deposit[] = []`; keeping it optional leaves existing callers
+(`tests/report.test.ts`, `tests/enterprise.test.ts`) untouched.
+
+**Deferred.** GEO-12 planetless economics, GEO-13/GEO-14 claims, GEO-15 boom/bust validation,
+GEO-16 outpost vulnerability, GEO-18 cargo in transit and pay-on-delivery, cross-island orders,
+per-island goods and price bounds, deposit discovery or depletion events, fuel logistics, UI.

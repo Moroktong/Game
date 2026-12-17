@@ -12,6 +12,7 @@ import type { GoodConfig } from '../src/core/market';
 import {
   createStage2World,
   type Stage2AccountConfig,
+  type Stage2DepositConfig,
   type Stage2EnterpriseConfig,
   type Stage2Scenario,
 } from '../src/core/stage2';
@@ -218,5 +219,96 @@ describe('stage2: мёртвые зоны (spec geo-deadzones, D2/D3)', () => {
     ]);
     expect(world.enterprises.map((enterprise) => enterprise.island)).toEqual(['haven', 'outpost']);
     expect(totalMoney(world.ledger)).toBe(0);
+  });
+});
+
+describe('stage2: месторождения (spec geo-frontier, §3.2)', () => {
+  /** Одно корректное месторождение острова haven. */
+  function deposit(overrides: Partial<Stage2DepositConfig> = {}): Stage2DepositConfig {
+    return {
+      island: 'haven',
+      good: 'ore',
+      initialYield: 10,
+      floorYield: 2,
+      decayStepUnits: 100,
+      ...overrides,
+    };
+  }
+
+  /** Секция deposits, отклонённая с ошибкой вида stage2: scenario "…" deposits[i] … */
+  function expectDepositError(scenarioDeposits: unknown, pattern: RegExp): void {
+    const broken = scenario(goods(), islandEnterprises(), {
+      accounts: islandAccounts(),
+      islands: islands(),
+      deposits: scenarioDeposits as readonly Stage2DepositConfig[] | undefined,
+    });
+    expect(() => createStage2World(broken, 42)).toThrow(pattern);
+  }
+
+  it('отклоняет месторождение на необъявленном острове', () => {
+    expectDepositError([deposit({ island: 'nowhere' })], /deposits\[0\] unknown island "nowhere"/);
+  });
+
+  it('отклоняет месторождение без секции islands: объявленных островов нет', () => {
+    const broken = scenario(goods(), enterprises(), { deposits: [deposit()] });
+    expect(() => createStage2World(broken, 42)).toThrow(/deposits\[0\] unknown island "haven"/);
+  });
+
+  it('отклоняет месторождение с неизвестным товаром', () => {
+    expectDepositError([deposit({ good: 'gold' })], /deposits\[0\] unknown good "gold"/);
+  });
+
+  it('отклоняет нулевую, отрицательную и дробную начальную отдачу', () => {
+    expectDepositError([deposit({ initialYield: 0 })], /deposits\[0\] initialYield must be a positive integer/);
+    expectDepositError([deposit({ initialYield: -1 })], /deposits\[0\] initialYield must be a positive integer/);
+    expectDepositError([deposit({ initialYield: 1.5 })], /deposits\[0\] initialYield must be a positive integer/);
+  });
+
+  it('отклоняет отрицательную и дробную минимальную отдачу', () => {
+    expectDepositError([deposit({ floorYield: -1 })], /deposits\[0\] floorYield must be a non-negative integer/);
+    expectDepositError([deposit({ floorYield: 0.5 })], /deposits\[0\] floorYield must be a non-negative integer/);
+  });
+
+  it('отклоняет нулевой, отрицательный и дробный шаг падения', () => {
+    expectDepositError([deposit({ decayStepUnits: 0 })], /deposits\[0\] decayStepUnits must be a positive integer/);
+    expectDepositError([deposit({ decayStepUnits: -5 })], /deposits\[0\] decayStepUnits must be a positive integer/);
+    expectDepositError([deposit({ decayStepUnits: 1.5 })], /deposits\[0\] decayStepUnits must be a positive integer/);
+  });
+
+  it('отклоняет пол, больший начальной отдачи', () => {
+    expectDepositError(
+      [deposit({ initialYield: 5, floorYield: 6 })],
+      /deposits\[0\] floorYield \(6\) exceeds initialYield \(5\)/,
+    );
+  });
+
+  it('отклоняет повтор пары (остров, товар) и указывает номер строки', () => {
+    expectDepositError(
+      [deposit(), deposit({ island: 'outpost' }), deposit({ initialYield: 7 })],
+      /deposits\[2\] duplicate deposit for island "haven" good "ore"/,
+    );
+  });
+
+  it('без секции deposits мир хранит пустой список месторождений', () => {
+    const world = createStage2World(scenario(goods(), enterprises()), 42);
+    expect(world.deposits).toEqual([]);
+  });
+
+  it('хранит месторождения по (остров, товар) с нулевой накопленной добычей', () => {
+    const world = createStage2World(
+      scenario(goods(), islandEnterprises(), {
+        accounts: islandAccounts(),
+        islands: islands(),
+        deposits: [deposit({ island: 'outpost' }), deposit({ island: 'haven' })],
+      }),
+      42,
+    );
+    expect(world.deposits.map((item) => [item.island, item.good, item.cumulative])).toEqual([
+      ['haven', 'ore', 0],
+      ['outpost', 'ore', 0],
+    ]);
+    expect(world.deposits[0].initialYield).toBe(10);
+    expect(world.deposits[0].floorYield).toBe(2);
+    expect(world.deposits[0].decayStepUnits).toBe(100);
   });
 });

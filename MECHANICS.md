@@ -239,6 +239,58 @@ Source: `src/core/geography.ts`, `src/core/islands.ts`, `src/core/stage2.ts`.
   `data/scenarios/stage2-deadzone.json` (the same economy plus the dead island `rift` between
   them) exercise the slice.
 
+## Deposits and extraction (GEO-11)
+
+Source: `src/core/deposits.ts`, `src/core/enterprise.ts`, `src/core/stage2.ts`.
+
+- Deposits are optional scenario data: `Stage2Scenario.deposits?: readonly DepositConfig[]`, where
+  `DepositConfig = { island, good, initialYield, floorYield, decayStepUnits }`, all integers:
+  `initialYield > 0`, `0 <= floorYield <= initialYield`, `decayStepUnits >= 1`.
+- `Deposit extends DepositConfig { cumulative }` — units extracted so far. `createDeposit(config)`
+  validates the fields and starts `cumulative` at 0. `world.deposits` is sorted by (island, good)
+  and is `[]` when the section is absent. The module is pure: integers only, no RNG, no ledger, no
+  clock.
+- Yield formula (integer arithmetic):
+
+```
+depositYield = max(floorYield, initialYield - floor(cumulative / decayStepUnits))
+```
+
+  `consumeYield(deposit, wanted)` grants `min(wanted, depositYield(deposit))`, adds the granted
+  amount to `cumulative` and returns it. The resource is **infinite** — only the per-tick
+  allowance decays, and it never falls below `floorYield` (owner Q38).
+- **Cap semantics** in the produce path: per production module and output good G with declared
+  quantity Q, if the enterprise's island has a deposit for G then
+  `actual = min(Q, depositYield(deposit))`, else `actual = Q`. The declared output stays in the
+  scenario; the deposit only shrinks the batch. Per-module order is: plan outputs -> `hasInputs`
+  -> `hasRoom(actual)` -> produce (inputs subtracted in full, actual outputs added). If **all**
+  actual outputs are 0, the module produces nothing and consumes no inputs. Planning is pure: the
+  allowance is committed with `consumeYield` only when the module actually produces, so an idle
+  module burns no cumulative.
+- **Shared per-island allowance.** There is one `Deposit` object per (island, good), shared by all
+  modules and enterprises of that island and consumed in deterministic order: enterprises by
+  ascending id, modules inside an enterprise by ascending id (`stepEnterprises` passes every
+  enterprise the deposits of its own island, and deposits of other islands never cap a module). A
+  later module sees the deposit after earlier consumption.
+- **Validation** in `createStage2World` runs after contracts and before ownership, label
+  `deposits[i]`, message prefix `stage2: scenario "<id>" deposits[i] ...`: unknown island, unknown
+  good, non-integer or non-positive `initialYield`, non-integer or negative `floorYield`,
+  non-integer or `decayStepUnits < 1`, `floorYield > initialYield`, duplicate (island, good). A
+  scenario without an `islands` section declares no islands, so any deposit is rejected there.
+- **Conditional canonical key.** `deposits` — array of `[island, good, cumulative]` tuples sorted
+  by (island, good) — sits after `contracts` and before `ownership` and is present only when the
+  scenario declares at least one deposit. Scenarios without deposits keep byte-identical
+  canonical state, so no existing hash moves.
+- **"No local demand" is scenario data, not an engine rule.** A market with no buy orders decays
+  the price toward `floor` by the ordinary price formula; nothing in the engine knows about
+  "frontier" beyond the island `kind` field. The frontier scenario states the squeeze through
+  policies (the extractor sells, nobody buys on `fringe`) and a supply contract paid from `core`.
+- The scenario `data/scenarios/stage2-frontier.json` (islands `core` and `fringe`, one route of 15
+  ticks, one good `ore`, deposit on `fringe` with `initialYield` 10 / `floorYield` 2 /
+  `decayStepUnits` 100, contract `fringe:extractor` -> `core:stock` for 2 ore per tick at 1000)
+  exercises the slice. After 1000 ticks (seed 42): cumulative 2516, yield at the floor 2, final
+  prices `core` 2000 vs `fringe` 500, extractor balance 2,000,000 cents.
+
 ## Contracts
 
 Source: `src/core/contracts.ts`.

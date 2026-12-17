@@ -1311,3 +1311,78 @@ what bonuses modify is unnamed in canon, owner input pending); internal applicat
 (slots are bound to issued licences only); island/market restriction on licence deals; planet-side
 licences (C2); dedicated `capacity_pay`/`licence_pay` posting reasons (owner-merge); licence
 UI/CLI presentation.
+
+## ADR 39: stage-3 UI shell — scenario loader, stage2 adapter, read-only screens (spec ui-e1)
+
+**Decision.** The UI is a shell over the real stage2 engine; the prototype dashboard stays as a
+legacy mode rendered UNCHANGED.
+
+- **Loader (`src/ui/loader.ts`).** `import.meta.glob('/data/scenarios/*.json', { eager: true })`:
+  synchronous, no fetch, pure, deterministic order by file name. Kind is detected by data shape
+  exactly like `src/sim/cli.ts`, stage2 checked FIRST: `Array.isArray(json.enterprises)` →
+  `stage2`, `Array.isArray(json.markets)` → `prototype`, else `unknown`. All 16 files present at
+  base are listed: 14 `stage2`, 1 `prototype` (`prototype-market.json`), 1 `unknown`
+  (`base.json`). (The spec text says 15 entries / 13 stage2 — stale count written before
+  `stage2-licences.json` landed; the matrix follows the real directory.)
+- **Stage2 adapter (`src/ui/stage2Engine.ts`).** `createStage2Engine({ scenario, seed })` mirrors
+  `src/ui/engine.ts`: rAF + accumulator, `MAX_TICKS_PER_FRAME = 600`, elapsed cap 250 ms, speeds
+  `0|1|10|100`, `subscribe` → unsubscribe, `setSpeed`, `step()` (exactly 1 tick via `stepStage2`,
+  works at any speed), `stop()`. One `Stage2Snapshot` per frame and per `step()`, never per tick;
+  `hash = stage2StateHash(world)`, `totalMoney = totalMoney(ledger)`. Adapter equivalence: 50
+  `step()` calls equal `runStage2(world, 50)` by `stage2StateHash` on `stage2-planet.json`
+  (`tests/ui/stage2Engine.test.ts`).
+- **Snapshot.** Single read-only contract: `seed, speed, tick, dateText, hash, totalMoney, goods,
+  accountsCount, enterprises[], markets[], contracts[], postings[] (recentPostings(ledger, 200),
+  names via ledger.accounts.get(id)?.name ?? id), planet|null, techs|undefined, geography|null,
+  depositsCount, ownershipRows[], freightContracts|undefined, shipPositions|undefined`.
+  Balances/prices/payments stay integer cents; formatting is display-only.
+- **Shell (`src/ui/shell.tsx`, `src/ui/main.tsx`).** Selector lists file/id/name/kind badge with a
+  seed input (default 42); stage2 → `createStage2Engine` + `Stage2App`; prototype →
+  `createEngine` + existing `<App engine/>`; unknown → error card «Неизвестный формат сценария» +
+  file name; engine/world construction throws are caught and shown as error cards with the
+  message; «сменить сценарий» returns to the selector and disposes the engine on change/unmount.
+  `main.tsx` renders only `<Shell/>`.
+- **Stage2 app (`src/ui/stage2App.tsx`).** Header (scenario name, seed, tick, dateText, 8-char
+  hash prefix, totalMoney, speed buttons, «шаг») and tabs: «Сводка», «Предприятия», «Рынки»,
+  «Договоры», «Проводки», «Планета и техи» (hidden iff no planet AND no techs). All tables are
+  read-only; `applyAction` is not called anywhere in the UI (player actions → spec ui-e2).
+  Postings feed: newest-first, up to 200 records, reason and account dropdowns («все» + distinct
+  values present), line «N из M», empty state «Проводок пока нет», `formatMoney`, integer ticks.
+  Screen field mapping follows core interfaces only: enterprise `name` is the ledger account
+  name, `balanceCents` guarded via `ledger.accounts.has`, `isBot = world.policies.has(id)`,
+  `island` present iff geography; `Market` carries no stock/capacity, so market rows show price,
+  basePrice, floor, cap and current-tick buy/sell order counts and quantities; `Planet` has
+  `received` and per-good bidStart/risePerUnit (no stock field); techs show tier id, basePrice,
+  priceFloor, openAtReceived, opened (totalReceived >= openAtReceived), purchases, owners,
+  optional slotPrice, plus per-tech slots and active licences (id/issuer/holder/parent).
+- **Money formatter (`src/ui/format.ts`).** `formatMoney(cents)` → sign + space thousands +
+  comma decimals + « кр»; `0 → «0,00 кр»`, `123456789 → «1 234 567,89 кр»`, `-50 → «-0,50 кр»`;
+  string arithmetic keeps `MAX_SAFE_INTEGER` exact. One formatter for all new screens; the
+  prototype dashboard keeps its own `money.format` (app.tsx untouched).
+- **Test setup (`vite.config.ts`).** `include: ['tests/**/*.test.{ts,tsx}']`,
+  `environmentMatchGlobs: [['tests/ui/**', 'happy-dom']]`, node stays the default environment.
+  devDeps pinned: `happy-dom@21.0.4`, `@testing-library/preact@3.2.6`.
+- **Unchanged.** `src/core/*`, `src/prototype/*`, `src/sim/*`, `src/ui/app.tsx`,
+  `src/ui/engine.ts`, `data/*`, `MECHANICS.md`, existing tests (including layers/purity) —
+  zero diff; the `ui/engine.ts → prototype/market.ts` layer edge is preserved. Golden hashes and
+  pins byte-identical.
+
+**Why.** The owner must be able to open any real scenario and watch the stage2 world read-only
+before any action UI exists; a single adapter and snapshot keep the world behind core helpers and
+make future player actions (ui-e2) the only mutation path.
+
+**Rejected alternatives.** Async `fetch` of scenario files (breaks the static Vite build);
+a generic engine loop abstraction (duplicates nothing yet; the engine.ts pattern is copied as
+specified); changing the prototype dashboard to the new formatter (app.tsx must stay byte-
+identical); player actions, metrics/aggregates, theme or map in this slice (deferred to ui-e2 /
+ui-e3); editing layers/purity tests (forbidden).
+
+**Verification.** `npm run typecheck` clean; `npm test` 41 files / 522 tests green (37 files /
+507 tests pre-existing untouched + 4 new UI files / 15 tests); `npm run verify` — `verify: OK,
+all 5 steps passed (stateHash: e330a76c, 7f18f2ed)`; `npm run build` succeeds (vite build with
+import.meta.glob); `tests/layers.test.ts` and `tests/purity.test.ts` green unedited; golden pins
+unchanged (`8c8787ad`, `81f9b6c8`, `6731213f`, `6749a0b9`).
+
+**Deferred.** Player actions panel + refusal message map (ui-e2); schematic SVG map,
+determinism panel, speed slider + fast-forward (ui-e2); metrics panel, aggregates tab, snapshot
+export/import, dark theme, viewport/contrast pass (ui-e3); pixel-art pass (UI mile phase 2).

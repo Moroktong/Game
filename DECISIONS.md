@@ -1475,3 +1475,85 @@ and `tests/purity.test.ts` green unedited; golden pins unchanged (`8c8787ad`, `8
 
 **Deferred (phase 2 candidates).** Player action log/replay for the determinism check after
 interference; zoom/pan and pixel-art sprites on the map; mobile/touch layout.
+
+## ADR 41: in-app seed change and bug-report export (spec ui-e2b)
+
+**Request.** Owner hotfix (2026-12-17 ~22:52): on the phone beta the owner must be able to change
+the seed and save a bug report without leaving the running app.
+
+**Decision.** The running stage2 screen gets a «Зерно» control that restarts the world
+deterministically, and a «Баг» button that saves a plain-text report through a browser download.
+No new dependencies, no network, no localStorage; core/sim/prototype untouched.
+
+- **Seed restart (`src/ui/stage2App.tsx`, D1).** Header input «Зерно» + button «Применить». The
+  input is strict: trimmed `/^-?\d+$/` and `Number.isSafeInteger`; anything else (e.g. «abc»,
+  empty) shows the RU hint «Некорректное зерно: нужно целое число» and does NOT restart. A valid
+  seed disposes the current engine (`engine.stop()`), creates a fresh
+  `createStage2Engine({ scenario, seed })` with the SAME scenario, tick 0 and speed x1 (engine
+  default), swaps the local engine state and normalises the seed input to the parsed integer.
+  The engine has no reseed API; a deterministic restart is the honest path and also resets
+  `playerActed`/`fastForwardTarget` — correct for a new world. `Stage2App` now owns the active
+  engine in state (the `engine` prop is the initial one); `src/ui/shell.tsx` stays byte-identical
+  — no scenario-id plumbing was needed because `scenario.id` already equals the loader's `id` for
+  every file in `data/scenarios/`. On unmount the current engine is stopped through a ref, so a
+  reseeded engine never leaks even though the shell only knows the original one (`stop()` is
+  idempotent; shell's own cleanup may stop the original a second time).
+- **Snapshot (`src/ui/stage2Engine.ts`, D2).** `Stage2Snapshot` gains read-only
+  `scenarioId: string` (= `scenario.id`) next to the existing `seed`. Additive only:
+  `buildSnapshot` fills it, and the two pre-existing tests that build a snapshot spread a real
+  snapshot (`actions.test.tsx`, `determinism.test.ts`), so they compile untouched.
+- **Bug report (`src/ui/stage2App.tsx`, D3).** Header button «Баг» opens an inline panel:
+  textarea «Что не так» (RU placeholder and label), «Сохранить отчёт», «Отмена». On save the
+  panel builds one plain-text file from the CURRENT snapshot and the note, downloads it via
+  `Blob` + `URL.createObjectURL` + `<a download>` click and revokes the URL in a `finally`
+  block. Pure builders are exported for tests: `bugReportText(snapshot, note)` and
+  `bugReportFileName(snapshot)`. Exact text (note verbatim, multiline allowed, trailing LF):
+
+  ```
+  scenario: <scenarioId>
+  seed: <seed>
+  tick: <tick>
+  date: <dateText>
+  hash: <hash>
+  totalMoney: <totalMoney>
+  speed: <speed>
+  note:
+  <user text, multiline, verbatim>
+  ```
+
+  Filename: `bugreport-<scenarioId>-seed<seed>-tick<tick>.txt`. No network, no localStorage;
+  the report is display data only and never mutates the world (no `applyAction`, no
+  `balances.set` in `src/ui`).
+- **Styles (`src/ui/styles.css`, D4).** `.header__top`, `.header__date`, `.header__bug`,
+  `.header__seed`, `.header__seed-field`, `.field__hint--error`, `.bug-report`,
+  `.bug-report__note`, `.bug-report__actions`. Touch targets use the existing 44 px `.button`
+  minimum; the textarea is resizable; the action buttons wrap on narrow screens.
+
+**Why.** The owner is the phone beta tester: switching the seed without reloading the page is
+the fastest way to compare worlds, and a note-to-file report works offline on a phone (download
+one text file per report, batch-send later) without adding backend or storage code.
+
+**Rejected alternatives.** A `reseed()` API on the engine (the world is rebuilt from scratch, so
+a fresh engine is simpler and leaves no stale `playerActed`/fast-forward/accumulator state);
+routing the new engine back to the shell (would require editing `shell.tsx` and its selection
+state beyond scenario-id plumbing); clipboard/Web Share/network submission (not available or not
+wanted offline; localStorage forbidden); JSON report format (spec asks for plain text); wiring
+`scenarioId` from `ScenarioEntry.id` through shell props (redundant — the data id equals the
+loader id in all 16 scenario files).
+
+**Verification.** `npm run typecheck` exit 0; `npm test` 46 files / 563 tests green (45 files /
+556 tests baseline + new `tests/ui/stage2App.test.tsx` 6 tests: T1 seed change, determinism
+guard, T3 report text/filename, T3 panel save via Blob/<a download>/revoke, cancel, T4 invalid
+seed «abc»/«»; + 1 new test in `tests/ui/stage2Engine.test.ts`: T2 `scenarioId`+`seed`);
+`npm run verify` — `verify: OK, all 5 steps passed (stateHash: e330a76c, 7f18f2ed)`; golden 6/6
+and pins unchanged (`8c8787ad`, `81f9b6c8`, `6731213f`, `6749a0b9`, `5c308457`, `ba69e527`,
+`9ac6efb1`); `tests/layers.test.ts` and `tests/purity.test.ts` green unedited; `npm run build`
+exit 0.
+
+**Deviations / notes.** Input type is `text` + `inputMode="numeric"` (not `type="number"`) so an
+invalid value like «abc» is visible and can be rejected with the RU hint. `shell.tsx` was not
+touched. The unmount stop uses a ref instead of stopping on every `[engine]` change to avoid a
+second `stop()` on the already-disposed engine.
+
+**Deferred.** Sending multiple reports as a batch, report attachments/screenshots, server-side
+collection.

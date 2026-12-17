@@ -81,4 +81,17 @@ describe('движок этапа 2 (spec ui-e1, T3)', () => {
       engine.stop();
     }
   });
+
+  it('снимок несёт scenarioId и seed из конструктора (spec ui-e2b, T2)', () => {
+    const engine = createStage2Engine({ scenario, seed: 13 });
+    try {
+      const snapshot = engine.getSnapshot();
+      expect(snapshot.scenarioId).toBe(scenario.id);
+      expect(snapshot.scenarioId).toBe('stage2-planet');
+      expect(snapshot.seed).toBe(13);
+      expect(snapshot.tick).toBe(0);
+    } finally {
+      engine.stop();
+    }
+  });
 });

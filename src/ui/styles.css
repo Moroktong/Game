@@ -683,3 +683,64 @@ body {
   font-size: 14px;
   font-weight: 600;
 }
+
+/* Смена зерна и отчёт о баге (spec ui-e2b). */
+
+.header__top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.header__date {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.header__bug {
+  flex: 0 0 auto;
+  padding-inline: 14px;
+}
+
+.header__seed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.header__seed-field {
+  flex: 0 1 140px;
+}
+
+.field__hint--error {
+  color: var(--down);
+}
+
+.bug-report {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 12px;
+}
+
+.bug-report__note {
+  min-height: 96px;
+  resize: vertical;
+  font-family: inherit;
+  line-height: 1.4;
+}
+
+.bug-report__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bug-report__actions .button {
+  flex: 1 1 140px;
+}

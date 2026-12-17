@@ -1,17 +1,22 @@
 /**
- * Экран мира этапа 2 (spec ui-e1, D5/D6/D7; spec ui-e2, D2/D4/D5/D6/D10).
+ * Экран мира этапа 2 (spec ui-e1, D5/D6/D7; spec ui-e2, D2/D4/D5/D6/D10;
+ * spec ui-e2b, D1/D3 — смена зерна и отчёт о баге).
  * Снимок Stage2Snapshot и команды движку: скорость 0..1000 ползунком и
  * пресетами, шаг, ускорение до тика; вкладки «Карта» (только при географии)
  * и «Действия»; в «Сводке» — панель проверки воспроизводимости.
- * Мир меняется только через engine.act → applyAction.
+ * Мир меняется только через engine.act → applyAction. Смена зерна
+ * перезапускает мир: старый движок останавливается, новый создаётся с тем же
+ * сценарием и новым зерном (тик 0, скорость x1). Отчёт о баге — только текст
+ * и скачивание файла через Blob, без сети и localStorage.
  */
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 
 import { ActionsPanel } from './actions';
 import { DeterminismPanel } from './determinism';
 import { formatMoney } from './format';
 import { SchematicMap } from './map';
 import {
+  createStage2Engine,
   FAST_FORWARD_LIMIT_TICKS,
   type Stage2Engine,
   type Stage2Snapshot,
@@ -53,11 +58,51 @@ export interface Stage2AppProps {
   scenarioName: string;
 }
 
-export function Stage2App({ engine, scenarioName }: Stage2AppProps) {
-  const [state, setState] = useState<Stage2Snapshot>(() => engine.getSnapshot());
+/** Строгое целое зерно из текста поля; всё остальное — null (spec ui-e2b, D1). */
+function parseSeed(text: string): number | null {
+  const trimmed = text.trim();
+  if (!/^-?\d+$/.test(trimmed)) return null;
+  const value = Number(trimmed);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
+/** Имя файла отчёта о баге (spec ui-e2b, D3). */
+export function bugReportFileName(snapshot: Stage2Snapshot): string {
+  return `bugreport-${snapshot.scenarioId}-seed${snapshot.seed}-tick${snapshot.tick}.txt`;
+}
+
+/** Текст отчёта о баге: поля снимка и заметка игрока дословно (spec ui-e2b, D3). */
+export function bugReportText(snapshot: Stage2Snapshot, note: string): string {
+  return [
+    `scenario: ${snapshot.scenarioId}`,
+    `seed: ${snapshot.seed}`,
+    `tick: ${snapshot.tick}`,
+    `date: ${snapshot.dateText}`,
+    `hash: ${snapshot.hash}`,
+    `totalMoney: ${snapshot.totalMoney}`,
+    `speed: ${snapshot.speed}`,
+    'note:',
+    note,
+    '',
+  ].join('\n');
+}
+
+export function Stage2App({ engine: initialEngine, scenarioName }: Stage2AppProps) {
+  const [engine, setEngine] = useState<Stage2Engine>(initialEngine);
+  const [state, setState] = useState<Stage2Snapshot>(() => initialEngine.getSnapshot());
+  const engineRef = useRef<Stage2Engine>(initialEngine);
   const [tab, setTab] = useState<TabId>('summary');
+  const [seedInput, setSeedInput] = useState(() => String(initialEngine.getSnapshot().seed));
+  const [seedHint, setSeedHint] = useState('');
+  const [bugOpen, setBugOpen] = useState(false);
+  const [bugNote, setBugNote] = useState('');
 
   useEffect(() => engine.subscribe(setState), [engine]);
+  useEffect(() => {
+    engineRef.current = engine;
+  }, [engine]);
+  // Уход с экрана: текущий цикл rAF останавливается.
+  useEffect(() => () => engineRef.current.stop(), []);
 
   const scenario = engine.getScenario();
   const tabs = TABS.filter((item) => {
@@ -66,14 +111,61 @@ export function Stage2App({ engine, scenarioName }: Stage2AppProps) {
     return true;
   });
 
+  const applySeed = (): void => {
+    const seed = parseSeed(seedInput);
+    if (seed === null) {
+      setSeedHint('Некорректное зерно: нужно целое число');
+      return;
+    }
+    engine.stop();
+    const next = createStage2Engine({ scenario, seed });
+    setSeedHint('');
+    setSeedInput(String(seed));
+    setEngine(next);
+    setState(next.getSnapshot());
+  };
+
+  const saveBugReport = (): void => {
+    const snapshot = engine.getSnapshot();
+    const blob = new Blob([bugReportText(snapshot, bugNote)], {
+      type: 'text/plain;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    try {
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = bugReportFileName(snapshot);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+    setBugOpen(false);
+    setBugNote('');
+  };
+
   return (
     <main class="app">
       <header class="header">
-        <div class="header__date">
-          <span class="header__label">Сценарий</span>
-          <strong class="header__value" data-testid="scenario-name">
-            {scenarioName}
-          </strong>
+        <div class="header__top">
+          <div class="header__date">
+            <span class="header__label">Сценарий</span>
+            <strong class="header__value" data-testid="scenario-name">
+              {scenarioName}
+            </strong>
+          </div>
+          <button
+            type="button"
+            class="button header__bug"
+            data-testid="bug-open"
+            onClick={() => {
+              setBugNote('');
+              setBugOpen(true);
+            }}
+          >
+            Баг
+          </button>
         </div>
         <div class="header__meta">
           <span>seed {state.seed}</span>
@@ -84,7 +176,75 @@ export function Stage2App({ engine, scenarioName }: Stage2AppProps) {
             hash <code data-testid="state-hash">{state.hash.slice(0, 8)}</code>
           </span>
         </div>
+        <div class="header__seed">
+          <label class="field header__seed-field">
+            <span class="field__label">Зерно</span>
+            <input
+              class="field__input"
+              type="text"
+              inputMode="numeric"
+              value={seedInput}
+              aria-label="Зерно"
+              data-testid="seed-input"
+              onInput={(event) => {
+                setSeedInput((event.currentTarget as HTMLInputElement).value);
+                if (seedHint !== '') setSeedHint('');
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            class="button button--primary"
+            data-testid="seed-apply"
+            onClick={applySeed}
+          >
+            Применить
+          </button>
+          {seedHint !== '' && (
+            <span class="field__hint field__hint--error" role="alert" data-testid="seed-hint">
+              {seedHint}
+            </span>
+          )}
+        </div>
       </header>
+
+      {bugOpen && (
+        <section class="panel bug-report" data-testid="bug-panel">
+          <h2 class="panel__title">Отчёт о баге</h2>
+          <label class="field">
+            <span class="field__label">Что не так</span>
+            <textarea
+              class="field__input bug-report__note"
+              rows={4}
+              placeholder="Что не так"
+              data-testid="bug-note"
+              value={bugNote}
+              onInput={(event) => setBugNote((event.currentTarget as HTMLTextAreaElement).value)}
+            />
+          </label>
+          <div class="bug-report__actions">
+            <button
+              type="button"
+              class="button button--primary"
+              data-testid="bug-save"
+              onClick={saveBugReport}
+            >
+              Сохранить отчёт
+            </button>
+            <button
+              type="button"
+              class="button"
+              data-testid="bug-cancel"
+              onClick={() => {
+                setBugOpen(false);
+                setBugNote('');
+              }}
+            >
+              Отмена
+            </button>
+          </div>
+        </section>
+      )}
 
       <section class="controls">
         <div class="controls__speeds" role="group" aria-label="Скорость">

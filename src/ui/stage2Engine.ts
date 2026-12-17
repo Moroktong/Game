@@ -1,5 +1,6 @@
 /**
- * Адаптер между миром этапа 2 и интерфейсом (spec ui-e1, D2/D3; spec ui-e2, D1).
+ * Адаптер между миром этапа 2 и интерфейсом (spec ui-e1, D2/D3; spec ui-e2, D1;
+ * spec ui-e2b, D2 — scenarioId в снимке).
  * Повторяет цикл src/ui/engine.ts: requestAnimationFrame + накопитель,
  * потолок 600 тиков за кадр, потолок 250 мс прошедшего времени, скорость —
  * целое 0..1000 (setSpeed зажимает). Мир этапа 2 живёт в ядре; интерфейс
@@ -173,6 +174,8 @@ export interface Stage2DepositView {
 }
 
 export interface Stage2Snapshot {
+  /** Идентификатор сценария (поле id сценария, spec ui-e2b, D2). */
+  scenarioId: string;
   seed: number;
   speed: Stage2Speed;
   tick: number;
@@ -458,6 +461,7 @@ function buildSnapshot(
   }));
 
   return {
+    scenarioId: scenario.id,
     seed: world.seed,
     speed,
     tick: world.tick,

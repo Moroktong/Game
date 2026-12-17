@@ -1,0 +1,91 @@
+{
+  "id": "stage2-freight",
+  "name": "Этап 2: грузоперевозки — руда с ядра на фронтир",
+  "startEpochDay": 83966,
+  "hoursPerDay": 24,
+  "islands": [
+    { "id": "core", "name": "Ядро", "kind": "core" },
+    { "id": "fringe", "name": "Фронтир", "kind": "frontier" }
+  ],
+  "routes": [
+    { "from": "core", "to": "fringe", "ticks": 3 }
+  ],
+  "goods": [
+    {
+      "id": "ore",
+      "basePrice": 1000,
+      "adjustRateBp": 200,
+      "floor": 500,
+      "cap": 2000,
+      "weightPerUnit": 2,
+      "volumePerUnit": 3
+    }
+  ],
+  "accounts": [
+    { "id": "acc-treasury", "name": "Казна ядра", "kind": "treasury", "balance": 0, "island": "core" },
+    { "id": "mine-acc", "name": "Счёт шахты", "kind": "player", "balance": 10000, "island": "core" },
+    { "id": "ship-acc-01", "name": "Счёт корабля 01", "kind": "player", "balance": 1000, "island": "core" },
+    { "id": "ship-acc-02", "name": "Счёт корабля 02", "kind": "player", "balance": 1000, "island": "core" },
+    { "id": "smelter-acc", "name": "Счёт завода фронтира", "kind": "player", "balance": 1000000, "island": "fringe" }
+  ],
+  "enterprises": [
+    {
+      "id": "mine-01",
+      "accountId": "mine-acc",
+      "stock": { "ore": 500 },
+      "policy": {
+        "goods": [
+          { "good": "ore", "sellAbove": 800, "reserve": 400 }
+        ]
+      }
+    },
+    {
+      "id": "smelter-01",
+      "accountId": "smelter-acc",
+      "stock": {},
+      "modules": [
+        { "kind": "storage", "id": "smelter-01-store", "limits": { "ore": 1000 } }
+      ],
+      "policy": {
+        "goods": [
+          { "good": "ore", "buyUpTo": 300 }
+        ]
+      }
+    },
+    {
+      "id": "ship-01",
+      "accountId": "ship-acc-01",
+      "modules": [
+        { "kind": "ship", "id": "ship-01-mod", "capacityWeight": 40, "capacityVolume": 90 }
+      ]
+    },
+    {
+      "id": "ship-02",
+      "accountId": "ship-acc-02",
+      "modules": [
+        { "kind": "ship", "id": "ship-02-mod", "capacityWeight": 40, "capacityVolume": 90 }
+      ]
+    }
+  ],
+  "sinks": {
+    "taxRateBp": 0,
+    "upkeepPerTick": 2,
+    "energyPricePerUnit": 0
+  },
+  "freight": {
+    "feePerUnitPerTick": 10,
+    "contracts": [
+      {
+        "id": "seed-1",
+        "ship": "ship-02",
+        "from": "mine-01",
+        "to": "smelter-01",
+        "good": "ore",
+        "quantity": 10,
+        "pricePerUnit": 900,
+        "feePerUnit": 30,
+        "departTick": 1
+      }
+    ]
+  }
+}

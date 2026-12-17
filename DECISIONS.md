@@ -953,3 +953,89 @@ Content integrity was verified before any action: tree of e96bf987 equals tree o
 History: the 87-commit chain (spec → impl → review per slice) is preserved locally by tag `archive/pre-squash-2026-12-17` → 6ad2e149 and remains viewable on GitHub in PR #38 (Commits tab). The first-parent line of main carries one squashed commit instead. Undo was impossible (the repository ruleset forbids force-pushes to main) and unnecessary (trees are equal).
 
 Decisions: (1) local main was reset to origin/main (e96bf987) so future PRs diff cleanly; future slices build on e96bf987. (2) For future sync PRs the owner should enable «Allow merge commits» in repository settings (Settings → General → Pull Requests) — pending owner action. (3) The remote head branch was auto-deleted by GitHub after merge; its full history stays reachable via PR #38.
+
+## ADR 35: GEO-18 freight — ships as enterprises, cargo in transit, pay on arrival
+
+Spec `spec/geo-freight.md` (GEO-18 + the ENT-01 slice, owner canon 17.12). First cargo-transit
+mechanic: goods get weight and volume, freight contracts move them between islands with travel
+time, and money for goods and freight posts only on arrival. Zero behaviour change for every
+existing scenario: all six golden hashes and every liveness pin stayed byte-identical.
+
+**D1. A ship is an ordinary enterprise with a `ShipModule`; there is no new top-level entity.**
+`ShipModule = {kind: 'ship', id, capacityWeight, capacityVolume}` (integers `>= 1`) joins the
+`EnterpriseModule` union, so ships are created, stepped, taxed and charged upkeep by the existing
+enterprise and sink code. `Enterprise.island` stays the HOME island and is never mutated (the
+GEO-04 account-derivation invariant is untouched); the actual position lives in the transient
+`world.shipPositions` (`shipId -> islandId`), initialized to the home island and changed only by a
+delivery. Ships never hold cargo in their own stock (carrier model) and never trade or produce.
+
+**D2. Goods carry optional integer `weightPerUnit` / `volumePerUnit`, default `1`.** Both are
+optional fields of `GoodConfig`, validated as integers `>= 1` by `createMarket`; a ship loads at
+most `floor(capacityWeight / weightPerUnit)` and `floor(capacityVolume / volumePerUnit)` units.
+Existing scenarios declare neither field, so their market config and every hash are unchanged.
+
+**D3. A freight contract IS the cargo-in-transit record (CONCEPT §14).** At departure the quantity
+leaves the supplier's stock and exists only inside the contract; at arrival it enters the
+receiver's stock. `FreightContract = {id, ship, from, to, good, quantity, pricePerUnit, feePerUnit,
+departTick, arrivalTick, state}`, `state` in `scheduled | in_transit | delivered | failed`. Seeded
+ids are explicit and must not start with `auto-`; AI ids are `auto-${tick}-${shipId}`.
+
+**D4. Pay on arrival, no escrow, no prepayment, no new posting reason.** At the arrival tick the
+receiver pays `quantity × pricePerUnit` to the supplier and `quantity × feePerUnit` to the ship,
+both with the existing reason `contract_pay`; nothing is posted at departure. A zero fee posts
+nothing at all: `post()` rejects non-positive amounts, so the fee posting is skipped when
+`feePerUnit === 0` instead of counting a rejected posting (L8 requires zero rejections). The
+balance pre-check plus both postings are assumed atomic, exactly like the existing contract
+execution (contracts.ts:121-170).
+
+**D5. Ship AI is the standing framework order «make profit» — deterministic, no RNG, no direct
+orders in this slice.** Every idle ship (no `scheduled` / `in_transit` contract) scans candidates in
+a fixed order — goods in declared config order, suppliers on the ship's current island by
+`compareId`, receivers on other islands by `compareId` — keeps the strictly greatest fee (first in
+scan order on ties) and departs immediately. A haul is profitable when `receiverPrice >=
+supplierPrice + feePerUnit` with `feePerUnit = feePerUnitPerTick × islandDistance`; the quantity is
+`min(supplier stock, receiver room, weight bound, volume bound, floor(receiverBalance / (supplier
+price + feePerUnit)))`. The system consumes no randomness, so the same seed gives the same
+`stateHash`.
+
+**D6. Failure semantics: a short supplier fails the contract permanently; a blocked arrival waits
+without a timeout.** A `scheduled` contract whose supplier lacks the stock at `departTick` becomes
+`failed` (no goods move, no postings). An `in_transit` contract whose receiver has no room for the
+whole quantity or cannot cover `quantity × (pricePerUnit + feePerUnit)` stays `in_transit` and is
+retried every tick — no timeout, no partial delivery, no cancellation in this slice (documented
+limitation, not an oversight).
+
+**D7. Opt-in system and conditional canonical keys: every existing hash is unchanged.** The `ships`
+system (`LegacySystem`, id `ships`) is appended after the six default systems only when the scenario
+has a `freight` section; `stage2CanonicalState` appends `freight` (contract tuples in array order)
+and `shipPositions` (`[shipId, island]` sorted by ship id) after `ownership`, and only when the
+section exists — even for an empty contract array. Scenarios without the section serialize exactly
+as before.
+
+**D8. Scenario `data/scenarios/stage2-freight.json` (seed 42, 300 ticks) — calibration.** Islands
+`core` / `fringe`, one route of 3 ticks, one good `ore` (weight 2, volume 3), ships `ship-01` /
+`ship-02` (capacity 40 weight / 90 volume), one seeded contract `seed-1` (10 units at 900, fee 30,
+`departTick` 1). Recorded behaviour: `seed-1` departs on tick 1 and delivers on tick 4; the wedge
+`fringe − core` is 20 on tick 1 (below the fee 30, so no AI haul) and 40 on tick 2, where `ship-01`
+creates `auto-2-ship-01` with quantity 20 (weight-bound: `floor(40/2) = 20 < floor(90/3) = 30`),
+which delivers on tick 5. Freight fees posted to the two ship accounts total 900 (300 + 600), no
+posting is rejected, and both ships idle at `fringe` afterwards (no back-haul: the core price is
+below the fringe price plus the fee). Frozen hash: `fdf5b79d` (`tests/freight.test.ts`).
+
+**Erratum to spec §6 wording (not a behaviour change).** §6 says "seeded haul departs tick 1, both
+deliver at tick 4". The seeded haul does deliver on tick 4, but the AI haul cannot exist on tick 1
+(the wedge 20 is below the fee 30) and therefore delivers on tick 5; §9 already allows the test to
+follow the recorded deterministic behaviour. The spec file is left verbatim.
+
+**Verification.** `npm run typecheck` clean; `npm test` 34 files / 437 tests green (16 of them in
+the new `tests/freight.test.ts`); `npm run verify` all 5 steps ok with `stateHash: e330a76c,
+7f18f2ed`. All six golden hashes (`e330a76c`, `7f18f2ed`, `9ac6efb1`, `5c308457`, `ba69e527`,
+`8c8787ad`) and every liveness pin (`8c8787ad` stage2-live, `9276d099` stage2-corp, `f5c4cebb`
+stage2-shares, `69d95c8f` / `859d40c1` stage2-islands/deadzone, `a5ee7979` / `57686967`
+stage2-frontier, `6a6dab5c` / `209307ea` stage2-boom, `1ae69e00` / `76f58e7a` stage2-money) stayed
+byte-identical.
+
+**Deferred.** Direct ship orders and player-controlled routing; escrow or prepayment; arrival
+timeouts, cancellation and partial delivery; multi-leg routes and transshipment; ship fuel, energy
+or wear; cargo insurance and piracy; freight price discovery (the fee is a scenario rate); the
+freight UI.

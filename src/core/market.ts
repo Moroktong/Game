@@ -27,6 +27,16 @@ export interface GoodConfig {
   readonly floor: number;
   /** Верхняя граница цены. */
   readonly cap: number;
+  /**
+   * Вес единицы товара (целое ≥ 1); не задан — 1. Входит в грузоподъёмность
+   * корабля (spec geo-freight): единиц товара не больше floor(capacityWeight / weightPerUnit).
+   */
+  readonly weightPerUnit?: number;
+  /**
+   * Объём единицы товара (целое ≥ 1); не задан — 1. Единиц товара не больше
+   * floor(capacityVolume / volumePerUnit).
+   */
+  readonly volumePerUnit?: number;
 }
 
 /** Конфигурация рынка. */
@@ -98,6 +108,13 @@ export function createMarket(config: MarketConfig): Market {
     }
     if (good.basePrice < good.floor || good.basePrice > good.cap) {
       throw new Error(`market: basePrice товара "${good.id}" (${good.basePrice}) вне границ [${good.floor}, ${good.cap}]`);
+    }
+    // Вес и объём единицы товара необязательны: не заданы — единица.
+    if (good.weightPerUnit !== undefined) {
+      checkPositive(`weightPerUnit товара "${good.id}"`, good.weightPerUnit);
+    }
+    if (good.volumePerUnit !== undefined) {
+      checkPositive(`volumePerUnit товара "${good.id}"`, good.volumePerUnit);
     }
     if (goods.has(good.id)) {
       throw new Error(`market: товар "${good.id}" объявлен дважды`);

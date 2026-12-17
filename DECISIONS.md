@@ -849,3 +849,83 @@ byte-identical: the slice adds a scenario and a test, and touches no existing sc
 **Deferred.** GEO-18 cargo in transit and pay-on-delivery (the frozen-in-transit leg), FIN-09 /
 FIN-10 mechanisms (liquidity-filter valuation, credit, defaults), GEO-12 planetless economics,
 GEO-13/GEO-14 claims, GEO-16 outpost vulnerability.
+
+## 32. Island money metrics and price wedge
+
+Spec `spec/geo-money.md` (GEO-22). Observation-only slice: two pure derived metrics — money stock
+per island and the inter-island price wedge — plus a new liveness scenario that exhibits the
+deficit-drain loop, with zero engine change and zero canonical-state change.
+
+**D1. Derived-only observation layer: zero canonical change, zero engine behaviour change, all
+existing hashes unchanged.** Both functions live in `src/core/metrics.ts` and are imported by
+tests only — nothing under `src/` calls them. No key was added to `stage2CanonicalState`, no
+system was registered, no RNG or tick order changed, and the six golden hashes plus every
+liveness hash stayed byte-identical.
+
+**D2. Island attribution is the account-id prefix before the first `:`; an id without `:` is
+`DEFAULT_ISLAND` `''`.** `islandMoneyStocks(balances)` splits each ledger account id at its first
+`:`, so `${island}:${accountId}` inverts exactly (islands.ts forbids `:` in island ids). The
+partition is total: the unprefixed `mint` and every account of an island-less scenario belong to
+`''`, and the sum over the returned map equals the sum of all input balances (`totalMoney` is 0
+on a closed ledger, so the per-island stocks of `stage2-money` sum to 0 on every tick). No
+reverse helper was added to `islands.ts`: the metrics module reads the map directly and its only
+new import is `DEFAULT_ISLAND`.
+
+**D3. The wedge is per good `max − min` across island markets; goods priced on fewer than two
+islands are omitted; it is reported, not enforced.** `islandPriceWedge(markets)` takes a
+structural type (`ReadonlyMap<string, { readonly prices: ReadonlyMap<string, number> }>`) on
+purpose: `world.markets` is assignable as is and `metrics.ts` does not import `market.ts`. A
+single price is no spread, so a good priced on one island drops out of the result. GEO-05 stays
+a metric: no wedge bound is enforced anywhere.
+
+**D4. The loop is validated by data only: one cross-island `contract_pay`, no sinks, no faucet.**
+Money crosses islands solely through the supply contract `fringe:exporter` -> `core:importer`
+(sinks off, no `treasury` account, no `sources`); a dry buyer posts no order (`maxByMoney = 0`),
+so the deficit island's market sees demand 0 against supply 10/tick and the surplus island's
+market sees demand against supply 0 — the ordinary MKT-02 formula does the rest. No new posting
+reason, action or system was introduced.
+
+**D5. `totalPayments` 60 exceeds the 50 affordable payments so the contract ends by miss
+termination (MKT-03); the importer balance is an exact multiple of the payment.** 500,000 cents
+= 50 × 10,000, so payment 50 empties the account exactly and payments 51–53 miss on money; three
+consecutive misses terminate the contract on tick 53, well before the 60th payment would have
+been due. This exercises the miss-termination path instead of exhausting the payment counter.
+
+**D6. G-C9 «displayed» is deferred to the stage 3 UI; this slice delivers «tracked».** The
+metrics exist as pure functions with pinned tests; no CLI or UI surface was added.
+
+**Rejected.** (a) Adding the metrics to canonical state — it would rotate every pinned hash for
+an observation nothing consumes; (b) per-island treasuries — a new mechanism outside the slice,
+and the drain works through the existing contract payments; (c) enforcing a wedge bound — GEO-05
+is a reported metric, not an invariant, and pricing stays local until cargo movement (GEO-18).
+
+**New scenario `data/scenarios/stage2-money.json`.** Islands `core` (kind `core`) and `fringe`
+(kind `frontier`), one route of 15 ticks (decorative — contracts do not check distance); one
+good `ore` (basePrice 1000, adjustRateBp 200, floor 500, cap 2000); accounts `importer` (core,
+500,000), `localseller` (core, 0), `exporter` (fringe, 0), `localbuyer` (fringe, 30,000,000) —
+ledger ids `core:importer`, `core:localseller`, `fringe:exporter`, `fringe:localbuyer`;
+enterprises `core:importer` (storage 5000, no policy), `core:localseller` (10 ore/tick,
+`sellAbove 0` / `reserve 0`, storage 3000), `fringe:exporter` (the same on fringe),
+`fringe:localbuyer` (storage 20000, `buyUpTo 20000`); one contract `fringe:exporter` ->
+`core:importer`, good `ore`, 10 per period at 1000, `periodTicks` 1, `totalPayments` 60. No
+sinks, sources, ownership, shareMarket, deposits or treasury account.
+
+**Calibration (seed 42, 1000 ticks).** Contract: 50 payments made, then 3 consecutive misses,
+terminated on tick 53; importer balance 0 (G6). Prices: `core` hits the floor 500 on tick 37
+(G2), `fringe` hits the cap 2000 on tick 36 (G3). Wedge: 20 on tick 1 (G4 ≤ 100), 1500 =
+cap − floor on the final tick. Money: `core` 0 (G1 ≤ 100,000, down from 500,000), `fringe`
+30,500,000, `''` (mint) −30,500,000 — the partition sums to the same value (0) on every tick
+(G5). Balances: importer 0, exporter 19,480,000, localbuyer 11,020,000. Stocks: localbuyer 9490
+(G7 > 1000), localseller 3000 (storage full), importer 500, exporter 10. Pinned hashes in
+`tests/money-liveness.test.ts`: seed 42 -> `1ae69e00`, seed 43 -> `76f58e7a`.
+
+**Verification.** All six golden hashes (`e330a76c`, `7f18f2ed`, `9ac6efb1`, `5c308457`,
+`ba69e527`, `8c8787ad`), both `npm run verify` baselines and the existing liveness hashes
+(`8c8787ad` stage2-live, `9276d099` stage2-corp, `f5c4cebb` stage2-shares, `69d95c8f` /
+`859d40c1` stage2-islands/deadzone, `a5ee7979` / `57686967` stage2-frontier, `6a6dab5c` /
+`209307ea` stage2-boom) stayed byte-identical: the slice adds two metrics, one scenario and one
+test, and touches no existing scenario or engine file.
+
+**Deferred.** G-C9 display of the metrics (stage 3 UI), wedge-bound enforcement, per-island
+treasuries and fiscal transfers, cargo in transit and pay-on-delivery (GEO-18), cross-island
+orders, multi-good island pricing.

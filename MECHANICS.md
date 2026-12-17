@@ -233,7 +233,8 @@ Source: `src/core/geography.ts`, `src/core/islands.ts`, `src/core/stage2.ts`.
   price divergence — only becomes mechanically meaningful with cargo movement (GEO-18); this
   slice delivers the cost graph and structural bars (dead nodes are empty, waypoints route
   through them, hashes identical) and nothing more. The wedge between island prices is a
-  reported metric (GEO-05), not an enforced invariant.
+  reported metric (GEO-05), not an enforced invariant; the metric itself is implemented as
+  `islandPriceWedge` in `src/core/metrics.ts` (see `## Island money and price wedge (GEO-22)`).
 - The scenarios `data/scenarios/stage2-islands.json` (two islands `haven` (core) and `outpost`
   (frontier), one route of 48 ticks, four enterprises per island) and
   `data/scenarios/stage2-deadzone.json` (the same economy plus the dead island `rift` between
@@ -327,6 +328,52 @@ none was added. It is the composition of mechanics already on main — the price
   yield at the floor 3, extractor balances 1,142,803 / 1,136,803 / 1,128,803 cents (identical at
   t = 500 and t = 1000), buyer stock 2000. Pinned hashes: seed 42 → `6a6dab5c`,
   seed 43 → `209307ea`.
+
+## Island money and price wedge (GEO-22)
+
+Two derived observations of the island economy, both in `src/core/metrics.ts` and consumed by
+tests and reports only — nothing under `src/` imports them. They answer G-C9 «tracked» for
+island money; the display is deferred to the stage 3 UI.
+
+- **`islandMoneyStocks(balances)`** — money stock per island. Ledger account ids are
+  `${island}:${accountId}` (`## Islands and routes`), so an account is attributed to the
+  substring before the first `:`; an id without `:` — the `mint` account and every account of an
+  island-less scenario — belongs to the default island `''` (`DEFAULT_ISLAND`). The partition is
+  total: every account lands on exactly one island and the sum of the returned values equals the
+  sum of all input balances (`0` on a closed ledger, because `totalMoney(ledger) === 0`).
+- **`islandPriceWedge(markets)`** — inter-island price wedge per good: `max − min` of the defined
+  prices over all island markets. A good priced on fewer than two islands is **omitted** from the
+  result — one price is not a spread. The parameter type is structural
+  (`ReadonlyMap<string, { readonly prices: ReadonlyMap<string, number> }>`), so `world.markets`
+  fits as is and `metrics.ts` does not import `market.ts`.
+- **Pure observations, never state.** Both functions read their argument and return a fresh
+  `Map`: no mutation, no RNG, no clock, no I/O. They are not part of `stage2CanonicalState`, no
+  price, balance or counter depends on them, and all pinned hashes — the six golden ones and
+  every liveness hash — stay unchanged.
+- **The emergent deficit-drain loop.** Money crosses islands only through `contract_pay` (a
+  supply contract does not check islands). A trade-deficit island pays a contract until its
+  importer's account is drained; a dry buyer posts no order (`buyUpTo` is cut by
+  `maxByMoney = 0`, policy.ts), so with unmet supply on that market the ordinary MKT-02 formula
+  pushes the local price down to `floor`, while the surplus island — where the money landed and
+  local demand is funded — pushes its own price up to `cap`. The wedge (`cap − floor` at the
+  end) is the competitiveness signal of the pair; it is reported, not enforced (GEO-05).
+- **Dead islands.** A dead island (kind `dead`, ADR 29) holds no accounts and no market, hence
+  it has neither money nor prices: `islandMoneyStocks` has no entry for it and
+  `islandPriceWedge` cannot see it.
+- The scenario `data/scenarios/stage2-money.json` — islands `core` (kind `core`) and `fringe`
+  (kind `frontier`), one route of 15 ticks, one good `ore` (base 1000, `adjustRateBp` 200,
+  floor 500, cap 2000); enterprises `core:importer` (500,000 cents, storage 5000, no policy),
+  `core:localseller` (10 ore/tick, `sellAbove 0`), `fringe:exporter` (10 ore/tick, `sellAbove 0`)
+  and `fringe:localbuyer` (30,000,000 cents, `buyUpTo 20000`); one contract `fringe:exporter` ->
+  `core:importer`, 10 ore per tick at 1000, `periodTicks` 1, `totalPayments` 60 — exercises the
+  loop, and `tests/money-liveness.test.ts` fixes the bars G1–G7. After 1000 ticks (seed 42): the
+  importer pays 50 times (500,000 = 50 × 10,000) and hits 0, three consecutive misses terminate
+  the contract on tick 53 (before `totalPayments` 60); the `core` price reaches the floor 500 on
+  tick 37 and the `fringe` price reaches the cap 2000 on tick 36; the wedge grows from 20 on
+  tick 1 to 1500 = cap − floor; final money: `core` 0, `fringe` 30,500,000, `''` (mint)
+  −30,500,000, the partition summing to 0 on every tick; balances: importer 0, exporter
+  19,480,000, localbuyer 11,020,000; `fringe:localbuyer` stock 9490. Pinned hashes: seed 42 →
+  `1ae69e00`, seed 43 → `76f58e7a`.
 
 ## Contracts
 
@@ -517,6 +564,12 @@ means no `shares` system in the world registry.
 - `marketActiveShareFromAggregates(ledger, fromTick, toTick)` — share of ticks in the half-open
   range `[fromTick, toTick)` with at least one `market_pay` aggregate entry (any account, any
   direction, `count > 0`); `0` for an empty range.
+- `islandMoneyStocks(balances)` — money stock per island: balances summed over the account-id
+  prefix before the first `:`, unprefixed ids (the `mint`, island-less scenarios) attributed to
+  `DEFAULT_ISLAND` `''`; a total partition of the ledger (`## Island money and price wedge
+  (GEO-22)`).
+- `islandPriceWedge(markets)` — price wedge per good: `max − min` across island markets; goods
+  priced on fewer than two islands are omitted (`## Island money and price wedge (GEO-22)`).
 
 Metrics are pure observations: they are never part of the canonical state, sampling them cannot
 influence a hash, and no price, balance or counter depends on them. The north-star liveness

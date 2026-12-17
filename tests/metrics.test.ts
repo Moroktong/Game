@@ -10,6 +10,8 @@ import { createLedger, openAccount, post, type Ledger } from '../src/core/ledger
 import {
   atOrAboveShare,
   hhi,
+  islandMoneyStocks,
+  islandPriceWedge,
   marketActiveShareFromAggregates,
   maxGrowthRatio,
 } from '../src/core/metrics';
@@ -111,5 +113,108 @@ describe('marketActiveShareFromAggregates', () => {
 
     expect(ledger.aggregates.size).toBe(sizeBefore);
     expect(ledger.postings).toBe(postingsBefore);
+  });
+});
+
+describe('islandMoneyStocks', () => {
+  it('раскладывает счета с префиксом по островам и суммирует', () => {
+    const balances = new Map<string, number>([
+      ['core:a', 100],
+      ['core:b', 50],
+      ['fringe:a', 70],
+    ]);
+
+    expect([...islandMoneyStocks(balances)].sort()).toEqual([
+      ['core', 150],
+      ['fringe', 70],
+    ]);
+  });
+
+  it('счета без префикса попадают на остров по умолчанию и сливаются с явным ""', () => {
+    const balances = new Map<string, number>([
+      ['mint', -300],
+      [':bare', 20],
+      ['core:a', 100],
+    ]);
+
+    const stocks = islandMoneyStocks(balances);
+    expect(stocks.get('')).toBe(-280);
+    expect(stocks.get('core')).toBe(100);
+  });
+
+  it('сумма по островам равна сумме входных балансов', () => {
+    const balances = new Map<string, number>([
+      ['core:a', 500000],
+      ['core:b', -130],
+      ['fringe:a', 30000000],
+      ['mint', -30500000],
+      ['core:zero', 0],
+    ]);
+
+    let inputSum = 0;
+    for (const value of balances.values()) inputSum += value;
+    let islandSum = 0;
+    for (const value of islandMoneyStocks(balances).values()) islandSum += value;
+
+    expect(islandSum).toBe(inputSum);
+  });
+
+  it('не меняет входную карту', () => {
+    const balances = new Map<string, number>([
+      ['core:a', 100],
+      ['fringe:a', 70],
+    ]);
+    const before = [...balances];
+
+    islandMoneyStocks(balances);
+    islandMoneyStocks(balances);
+
+    expect([...balances]).toEqual(before);
+  });
+
+  it('пустой вход даёт пустой результат', () => {
+    expect(islandMoneyStocks(new Map()).size).toBe(0);
+  });
+});
+
+describe('islandPriceWedge', () => {
+  it('клин по товару равен max − min по островам', () => {
+    const markets = new Map<string, { prices: ReadonlyMap<string, number> }>([
+      ['core', { prices: new Map([['ore', 500]]) }],
+      ['fringe', { prices: new Map([['ore', 2000]]) }],
+    ]);
+
+    expect([...islandPriceWedge(markets)]).toEqual([['ore', 1500]]);
+  });
+
+  it('товар, оценённый менее чем на двух островах, не входит в результат', () => {
+    const markets = new Map<string, { prices: ReadonlyMap<string, number> }>([
+      ['core', { prices: new Map([['ore', 500], ['metal', 300]]) }],
+      ['fringe', { prices: new Map([['ore', 2000]]) }],
+    ]);
+
+    const wedge = islandPriceWedge(markets);
+    expect(wedge.get('ore')).toBe(1500);
+    expect(wedge.has('metal')).toBe(false);
+  });
+
+  it('не меняет входные карты рынков и цен', () => {
+    const corePrices = new Map([['ore', 500]]);
+    const fringePrices = new Map([['ore', 2000]]);
+    const markets = new Map<string, { prices: ReadonlyMap<string, number> }>([
+      ['core', { prices: corePrices }],
+      ['fringe', { prices: fringePrices }],
+    ]);
+
+    islandPriceWedge(markets);
+    islandPriceWedge(markets);
+
+    expect([...markets.keys()]).toEqual(['core', 'fringe']);
+    expect([...corePrices]).toEqual([['ore', 500]]);
+    expect([...fringePrices]).toEqual([['ore', 2000]]);
+  });
+
+  it('пустой набор рынков даёт пустой результат', () => {
+    expect(islandPriceWedge(new Map()).size).toBe(0);
   });
 });

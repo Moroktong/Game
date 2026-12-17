@@ -8,6 +8,23 @@
  * - `placeOrder` — заявка предприятия на рынок системы;
  * - `createContract` — контракт поставки между двумя предприятиями.
  *
+ * Действия планеты (spec planet-anchor): `planet_sell` — предприятие продаёт
+ * товар планете (планета платит эмиссией со счёта mint), `planet_buy` —
+ * покупает у планеты (платёж на счёт mint, деньги уходят из оборота).
+ * Формулы, проверки и изменение склада — в src/core/planet.ts; здесь только
+ * разбор действия и отказ с причиной `planet.*`.
+ *
+ * Покупка технологии (spec tech-ladder, D5): `tech_buy` — предприятие платит
+ * планете за технологию на счёт mint с причиной 'market_pay' (сжигание).
+ * Лестница, кривая цены и владельцы — в src/core/tech.ts; здесь только разбор
+ * действия и отказ с причиной `tech.*`.
+ *
+ * Лицензии на технологии (spec licences, D4): `tech_capacity_buy` — покупка
+ * слотов ёмкости за сжигание, `tech_licence_sell` — платная выдача лицензии
+ * (обычная проводка между предприятиями), `tech_licence_revoke` — отзыв
+ * лицензии с каскадом по потомкам. Реестр лицензий, гарды и проводки — в
+ * src/core/licence.ts; здесь только разбор действия и отказ `licence.*`.
+ *
  * Заявка уходит только на рынок своего острова (GEO-04): предприятие торгует
  * там, где стоит, и цену берёт с того же рынка.
  *
@@ -15,8 +32,9 @@
  * - `applyAction` не бросает исключений: отклонённое действие возвращает
  *   `{ ok: false, reason }` и не меняет мир;
  * - все условия проверяются ДО изменения, как в сделке рынка и контракта;
- * - слой: action читает market, contracts, enterprise и книгу; никто из них
- *   не импортирует action;
+ * - слой: action читает market, contracts, enterprise, планету и книгу;
+ *   никто из них не импортирует action значениями (planet.ts берёт из него
+ *   только типы действий);
  * - случайности и часов в файле нет: результат зависит только от состояния
  *   мира и самого действия, поэтому одинаковый seed и одинаковый список
  *   действий дают одинаковое состояние.
@@ -25,6 +43,19 @@ import { balance } from './ledger';
 import { stockOf, storageLimit, type Enterprise } from './enterprise';
 import { submitOrder, type Market, type OrderSide } from './market';
 import { createContract, PERPETUAL, type Contract } from './contracts';
+import {
+  applyPlanetBuy,
+  applyPlanetSell,
+  type Planet,
+  type PlanetReason,
+} from './planet';
+import {
+  applyCapacityBuy,
+  applyLicenceRevoke,
+  applyLicenceSell,
+  type LicenceReason,
+} from './licence';
+import { buyTech, type TechReason, type TechsState } from './tech';
 import type { World } from './world';
 
 /**
@@ -38,6 +69,18 @@ export interface ActionWorld extends World {
   readonly enterprises: readonly Enterprise[];
   /** Контракты поставки; новые действия дописывают сюда. */
   readonly contracts: Contract[];
+  /**
+   * Планета (spec planet-anchor): особый контрагент вне реестра предприятий,
+   * без счёта и без острова. Не задана или null — секции planet в сценарии
+   * нет, и любое планетное действие отклоняется с 'planet.no_planet'.
+   */
+  readonly planet?: Planet | null;
+  /**
+   * Реестр технологий (spec tech-ladder, D5): лестница планеты, счётчики
+   * покупок и владельцы. Не задан — секции techs в сценарии нет, и любое
+   * действие tech_buy отклоняется с 'tech.no_techs'.
+   */
+  readonly techs?: TechsState;
 }
 
 /** Заявка предприятия на рынок системы. */
@@ -72,7 +115,101 @@ export interface CreateContractAction {
   readonly totalPayments?: number;
 }
 
-export type Action = PlaceOrderAction | CreateContractAction;
+/**
+ * Продажа предприятия планете: планета покупает товар и платит эмиссией
+ * со счёта mint (spec planet-anchor, D3).
+ */
+export interface PlanetSellAction {
+  readonly type: 'planet_sell';
+  /** id предприятия-продавца. */
+  readonly enterpriseId: string;
+  /** id товара. */
+  readonly goodId: string;
+  /** Количество товара (целое, > 0). */
+  readonly quantity: number;
+}
+
+/**
+ * Покупка предприятия у планеты: предприятие платит на счёт mint с причиной
+ * 'market_pay' — деньги уходят из оборота (spec planet-anchor, D4).
+ */
+export interface PlanetBuyAction {
+  readonly type: 'planet_buy';
+  /** id предприятия-покупателя. */
+  readonly enterpriseId: string;
+  /** id товара. */
+  readonly goodId: string;
+  /** Количество товара (целое, > 0). */
+  readonly quantity: number;
+}
+
+/**
+ * Покупка технологии у планеты (spec tech-ladder, D5): предприятие платит на
+ * счёт mint с причиной 'market_pay' — деньги уходят из оборота (сжигание).
+ * Продать технологию нельзя (решение владельца 17.12 00:22).
+ */
+export interface TechBuyAction {
+  readonly type: 'tech_buy';
+  /** id предприятия-покупателя. */
+  readonly enterprise: string;
+  /** id технологии. */
+  readonly tech: string;
+}
+
+/**
+ * Покупка слотов ёмкости технологии (spec licences, D4): предприятие платит
+ * на счёт mint с причиной 'market_pay' — вливание СГОРАЕТ (Q22), тот же класс
+ * сжигания, что `tech_buy` и `planet_buy`.
+ */
+export interface TechCapacityBuyAction {
+  readonly type: 'tech_capacity_buy';
+  /** id предприятия-покупателя ёмкости. */
+  readonly enterprise: string;
+  /** id технологии. */
+  readonly tech: string;
+  /** Сколько слотов купить, целое ≥ 1. */
+  readonly slots: number;
+}
+
+/**
+ * Продажа лицензии на технологию (spec licences, D4): обычная проводка
+ * покупатель → продавец, бесплатной выдачи нет (TEC-06, цена ≥ 1).
+ */
+export interface TechLicenceSellAction {
+  readonly type: 'tech_licence_sell';
+  /** id предприятия-продавца лицензии. */
+  readonly seller: string;
+  /** id предприятия-покупателя лицензии. */
+  readonly buyer: string;
+  /** id технологии. */
+  readonly tech: string;
+  /** Цена лицензии в сотых долях кредита, целое ≥ 1. */
+  readonly price: number;
+}
+
+/**
+ * Отзыв лицензии (spec licences, D4): лицензия и все её потомки умирают,
+ * денег отзыв не двигает.
+ */
+export interface LicenceRevokeAction {
+  readonly type: 'tech_licence_revoke';
+  /** id предприятия-отзывателя (должен быть эмитентом лицензии). */
+  readonly enterprise: string;
+  /** id технологии. */
+  readonly tech: string;
+  /** id отзываемой лицензии. */
+  readonly licenceId: number;
+}
+
+export type Action =
+  | PlaceOrderAction
+  | CreateContractAction
+  | PlanetSellAction
+  | PlanetBuyAction
+  | TechBuyAction
+  | TechCapacityBuyAction
+  | TechLicenceSellAction
+  | LicenceRevokeAction;
 
 /** Причина отклонения действия. 'ok' — действие применено. */
 export type ActionReason =
@@ -89,7 +226,10 @@ export type ActionReason =
   | 'self_trade'
   | 'no_money'
   | 'no_goods'
-  | 'no_space';
+  | 'no_space'
+  | PlanetReason
+  | TechReason
+  | LicenceReason;
 
 /** Результат действия: либо применено, либо отклонено с причиной. */
 export interface ActionResult {
@@ -207,6 +347,22 @@ export function applyAction(world: ActionWorld, action: Action): ActionResult {
         return applyPlaceOrder(world, action);
       case 'createContract':
         return applyCreateContract(world, action);
+      case 'planet_sell': {
+        const outcome = applyPlanetSell(world, action);
+        return outcome.ok ? ok() : reject(outcome.reason);
+      }
+      case 'planet_buy': {
+        const outcome = applyPlanetBuy(world, action);
+        return outcome.ok ? ok() : reject(outcome.reason);
+      }
+      case 'tech_buy':
+        return buyTech(world, world.ledger, action);
+      case 'tech_capacity_buy':
+        return applyCapacityBuy(world, action);
+      case 'tech_licence_sell':
+        return applyLicenceSell(world, action);
+      case 'tech_licence_revoke':
+        return applyLicenceRevoke(world, action);
       default:
         return reject('unknown_action');
     }

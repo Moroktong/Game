@@ -52,7 +52,21 @@ export interface StorageModule {
   readonly limits: Readonly<Stock>;
 }
 
-export type EnterpriseModule = ProductionModule | StorageModule;
+/**
+ * Модуль корабля (spec geo-freight): грузоподъёмность по весу и объёму.
+ * Корабль — обычное предприятие с таким модулем; груз он не держит на складе,
+ * а везёт в записи контракта доставки (src/core/freight.ts).
+ */
+export interface ShipModule {
+  readonly kind: 'ship';
+  readonly id: string;
+  /** Грузоподъёмность по весу, целое ≥ 1. */
+  readonly capacityWeight: number;
+  /** Грузоподъёмность по объёму, целое ≥ 1. */
+  readonly capacityVolume: number;
+}
+
+export type EnterpriseModule = ProductionModule | StorageModule | ShipModule;
 
 export interface Enterprise {
   readonly id: string;
@@ -100,6 +114,14 @@ function checkPower(owner: string, value: number): void {
   }
 }
 
+function checkCapacity(owner: string, label: string, value: number): void {
+  if (!Number.isInteger(value) || value < 1) {
+    throw new Error(
+      `enterprise: "${owner}" задаёт ${label} не целым положительным числом: ${value}`,
+    );
+  }
+}
+
 /** Предприятие из описания: проверяет количества и уникальность id модулей. */
 export function createEnterprise(config: EnterpriseConfig): Enterprise {
   const initial = config.stock ?? {};
@@ -124,6 +146,9 @@ export function createEnterprise(config: EnterpriseConfig): Enterprise {
       checkPower(moduleId, module.powerPerTick);
     } else if (module.kind === 'storage') {
       checkGoods(moduleId, module.limits);
+    } else if (module.kind === 'ship') {
+      checkCapacity(moduleId, 'capacityWeight', module.capacityWeight);
+      checkCapacity(moduleId, 'capacityVolume', module.capacityVolume);
     } else {
       // Сюда попадает только значение вида из неститипизированных данных:
       // в TS эта ветка недостижима.

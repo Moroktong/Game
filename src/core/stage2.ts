@@ -78,6 +78,14 @@ import {
 } from './ownership';
 import { createShareMarketSystem, type ShareMarketConfig } from './shares';
 import { createDeposit, type Deposit, type DepositConfig } from './deposits';
+import {
+  shipsSystem,
+  validateFreight,
+  type FreightConfig,
+  type FreightContract,
+} from './freight';
+import { parsePlanet, planetCanonical, type Planet, type PlanetConfig } from './planet';
+import { parseTechs, techsCanonical, type TechConfig, type TechsState } from './tech';
 
 /** Начальный счёт сценария: открывается эмиссией из mint. */
 export interface Stage2AccountConfig {
@@ -158,6 +166,28 @@ export interface Stage2Scenario extends CoreScenario {
    * компании. Не задано — системы «shares» в реестре мира нет и шаг не меняется.
    */
   readonly shareMarket?: ShareMarketConfig;
+  /**
+   * Грузоперевозки (spec geo-freight): ставка фрахта за тик пути и засеянные
+   * контракты доставки. Не задано — реестра доставки нет, системы «ships» в
+   * реестре мира нет и шаг идёт байт в байт как раньше.
+   */
+  readonly freight?: FreightConfig;
+  /**
+   * Планета (spec planet-anchor): премия и ставки по товарам. Не задано —
+   * планеты в мире нет (world.planet === null), планетных действий и ключа
+   * `planet` в каноническом состоянии нет, шаг идёт байт в байт как раньше.
+   */
+  readonly planet?: PlanetConfig;
+  /**
+   * Технологии (spec tech-ladder, D1): лестница технологий планеты в порядке
+   * открытия (пороги строго растут). Не задано — реестра технологий в мире
+   * нет (world.techs === undefined), действий tech_buy и ключа `techs` в
+   * каноническом состоянии нет, и шаг идёт байт в байт как раньше. Секция
+   * techs без секции planet — ошибка валидации (D2). Необязательное поле
+   * `slotPrice` (spec licences, D1) включает ёмкость и лицензии технологии;
+   * без него технология лицензировать нельзя (capacity_disabled).
+   */
+  readonly techs?: readonly TechConfig[];
 }
 
 /**
@@ -201,6 +231,38 @@ export interface Stage2World extends BotWorld {
    * Временное поле: в каноническое состояние (stage2CanonicalState) не входит.
    */
   systems?: readonly MechanicsSystem[];
+  /**
+   * Контракты доставки (spec geo-freight) в порядке объявления; не задано —
+   * секции freight в сценарии нет. В каноническое состояние входит условным
+   * ключом `freight` только при наличии секции (даже если массив пуст).
+   */
+  readonly freight?: FreightContract[];
+  /**
+   * Позиции кораблей: id предприятия-корабля → id острова, где он сейчас.
+   * Заполняется при создании мира домашними островами кораблей и меняется
+   * только прибытием доставки. Не задано — секции freight в сценарии нет.
+   */
+  readonly shipPositions?: Map<string, string>;
+  /**
+   * Секция freight сценария как есть: ставка фрахта нужна системе «ships».
+   * Временное поле: в каноническое состояние (stage2CanonicalState) не входит.
+   */
+  readonly freightConfig?: FreightConfig;
+  /**
+   * Планета (spec planet-anchor): особый контрагент вне реестра предприятий,
+   * без счёта и без острова; null — секции planet в сценарии нет. В
+   * каноническое состояние входит условным ключом `planet` после
+   * `shipPositions` и только при наличии планеты.
+   */
+  readonly planet: Planet | null;
+  /**
+   * Реестр технологий (spec tech-ladder): лестница планеты, счётчики покупок
+   * и владельцы. Не задано — секции techs в сценарии нет. Временное поле:
+   * само в каноническое состояние не входит — туда входит производный вид
+   * (techsCanonical) условным ключом `techs` после `planet`; конфигурация
+   * технологий в хеш не входит.
+   */
+  readonly techs?: TechsState;
 }
 
 /** Проверяет, что целое число положительное (для количества, цены, периода). */
@@ -330,6 +392,13 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
     goodIds.add(good.id);
   }
 
+  // id технологий для валидации хука лицензий (spec licences, D6): хук может
+  // ссылаться только на технологии лестницы сценария.
+  const techIds = new Set<string>();
+  for (const tech of scenario.techs ?? []) {
+    techIds.add(tech.id);
+  }
+
   for (const config of scenario.enterprises) {
     if (seenEnterprises.has(config.id)) {
       throw new Error(`stage2: предприятие "${config.id}" объявлено в сценарии дважды`);
@@ -357,7 +426,7 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
 
     // Валидируем и сохраняем политику, если есть
     if (config.policy) {
-      validatePolicy(config.id, config.policy, goodIds);
+      validatePolicy(config.id, config.policy, goodIds, techIds);
       policies.set(config.id, config.policy);
     }
   }
@@ -519,6 +588,43 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
     ? createShareMarketSystem(scenario.shareMarket)
     : undefined;
 
+  // Грузоперевозки необязательны (spec geo-freight): без секции freight
+  // реестра доставки нет, системы «ships» в реестре мира нет и шаг идёт байт
+  // в байт как раньше. С секцией — контракты доставки, позиции кораблей
+  // (домашний остров каждого предприятия с модулем ship) и система «ships»
+  // в конце реестра.
+  const freight =
+    scenario.freight === undefined
+      ? undefined
+      : validateFreight(scenario.id, scenario.freight, enterprises, goodIds, geography);
+  const shipPositions = freight === undefined ? undefined : createShipPositions(enterprises);
+
+  // Планета (spec planet-anchor): необязательная секция. Нет секции — планеты
+  // в мире нет (planet === null), планетных действий и ключа `planet` в
+  // каноническом состоянии нет, и шаг идёт байт в байт как раньше. Секция есть —
+  // разбор и проверка в planet.ts, ставки по товарам — там же.
+  const planet =
+    scenario.planet === undefined
+      ? null
+      : parsePlanet(scenario.id, scenario.planet, scenario.goods);
+
+  // Технологии (spec tech-ladder, D1/D2): необязательная секция. Секция без
+  // планеты — ошибка: технологии открывает развитие планеты (PLN-04), без неё
+  // totalReceived всегда 0 и лестница бессмысленна. Нет секции — реестра
+  // технологий в мире нет (techs === undefined), действий tech_buy и ключа
+  // `techs` в каноническом состоянии нет, и шаг идёт байт в байт как раньше.
+  if (scenario.techs !== undefined && scenario.planet === undefined) {
+    throw new Error(`stage2: сценарий "${scenario.id}" содержит секцию techs без секции planet`);
+  }
+  const techs = scenario.techs === undefined ? undefined : parseTechs(scenario.id, scenario.techs);
+
+  let systems: readonly MechanicsSystem[] = shareSystem
+    ? [...DEFAULT_SYSTEMS, shareSystem]
+    : DEFAULT_SYSTEMS;
+  if (freight !== undefined) {
+    systems = [...systems, shipsSystem];
+  }
+
   return {
     ...world,
     markets,
@@ -532,8 +638,28 @@ export function createStage2World(scenario: Stage2Scenario, seed: number): Stage
     deposits,
     powerConsumedThisTick: {},
     flags,
-    systems: shareSystem ? [...DEFAULT_SYSTEMS, shareSystem] : DEFAULT_SYSTEMS,
+    freight,
+    shipPositions,
+    freightConfig: scenario.freight,
+    planet,
+    // Реестр технологий есть в мире только при секции techs сценария.
+    ...(techs === undefined ? {} : { techs }),
+    systems,
   };
+}
+
+/**
+ * Позиции кораблей на старте: каждое предприятие с модулем ship стоит на своём
+ * домашнем острове (Enterprise.island не меняется никогда — GEO-04).
+ */
+function createShipPositions(enterprises: readonly Enterprise[]): Map<string, string> {
+  const positions = new Map<string, string>();
+  for (const enterprise of enterprises) {
+    if (enterprise.modules.some((module) => module.kind === 'ship')) {
+      positions.set(enterprise.id, enterprise.island);
+    }
+  }
+  return positions;
 }
 
 /**
@@ -780,7 +906,13 @@ function compareOrder(left: Order, right: Order): number {
  * Канонический вид динамического состояния этапа 2: тик, seed, rng, балансы,
  * проводки, цены, склады предприятий, заявки и контракты. Условные ключи идут
  * после contracts и только когда не пусты: сначала реестр месторождений
- * `deposits` (spec geo-frontier), затем реестр долей `ownership`. Сценарий,
+ * `deposits` (spec geo-frontier), затем реестр долей `ownership`. После них —
+ * условные ключи грузоперевозок (spec geo-freight): `freight` и `shipPositions`,
+ * оба есть ровно тогда, когда в сценарии есть секция freight. Затем идёт
+ * условный ключ планеты `planet` (spec planet-anchor): он есть ровно тогда,
+ * когда в сценарии есть секция planet, и стоит после `shipPositions`. Последним
+ * идёт условный ключ технологий `techs` (spec tech-ladder): он есть ровно
+ * тогда, когда в сценарии есть секция techs, и стоит после `planet`. Сценарий,
  * источники энергии и география — неизменяемый вход, в хеш не входят.
  *
  * Форма цен и заявок зависит от мира: без островов — `[good, price]` и
@@ -887,6 +1019,49 @@ export function stage2CanonicalState(world: Stage2World): string {
   // у сценариев без долей ключа нет вовсе и хеши не меняются.
   if (hasHoldings(world.ownership)) {
     canonical.ownership = ownershipCanonical(world.ownership);
+  }
+
+  // Грузоперевозки (spec geo-freight) входят в каноническое состояние только
+  // при наличии секции freight: у сценариев без неё ключей нет вовсе и хеши не
+  // меняются. Ключи идут после ownership в постоянном порядке: сначала реестр
+  // контрактов доставки в порядке массива, затем позиции кораблей по id.
+  if (world.freight !== undefined) {
+    canonical.freight = world.freight.map((contract) => [
+      contract.id,
+      contract.ship,
+      contract.from,
+      contract.to,
+      contract.good,
+      contract.quantity,
+      contract.pricePerUnit,
+      contract.feePerUnit,
+      contract.departTick,
+      contract.arrivalTick,
+      contract.state,
+    ]);
+    const positions = [...(world.shipPositions ?? new Map<string, string>()).entries()].sort(
+      ([a], [b]) => compareId(a, b),
+    );
+    canonical.shipPositions = positions.map(([ship, island]) => [ship, island]);
+  }
+
+  // Планета (spec planet-anchor) входит в каноническое состояние только при
+  // наличии планеты в мире: у сценариев без секции planet ключа нет вовсе и
+  // хеши не меняются. Ключ идёт после shipPositions; значение — пары
+  // [goodId, received] только для товаров с received > 0, по id товара.
+  // premiumBp, bidStart и risePerUnit — конфигурация, в хеш не входят.
+  if (world.planet !== null) {
+    canonical.planet = planetCanonical(world.planet);
+  }
+
+  // Технологии (spec tech-ladder, D8) входят в каноническое состояние только
+  // при наличии секции techs: у сценариев без неё ключа нет вовсе и хеши не
+  // меняются. Ключ идёт последним — после planet; значение — тройки
+  // [techId, n, owners] по возрастанию id технологии, владельцы отсортированы.
+  // Статус тира не хранится (выводится из планеты), а конфигурация технологии
+  // (basePrice, priceFloor, openAtReceived) в хеш не входит.
+  if (world.techs !== undefined) {
+    canonical.techs = techsCanonical(world.techs);
   }
 
   return JSON.stringify(canonical);

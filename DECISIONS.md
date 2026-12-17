@@ -941,3 +941,448 @@ orders, multi-good island pricing.
 **Why.** The commit flow and the history rules lived only in legacy docs; the root docs must be the single source of truth. One-file-per-commit does not fit the spec → implementation → review → state flow.
 
 **Rejected.** Reviving one-file-per-commit (splits atomic implementations); rewriting historical specs in place (destroys the review trail); adding a `check:invariants` alias now (no value while `npm test` covers it).
+
+## ADR 34: Sync PR #38 merged via squash (owner misclick); local main aligned to origin/main
+
+Date: 2026-12-17. Status: accepted (operational record).
+
+PR #38 (head branch task-sync-2026-12-17, 87 commits, head 6ad2e1499860afd47e74236c82d84945d23dfb85) was merged into main by the owner via GitHub «Squash and merge» — a misclick; at that moment the repository offered only squash. Result: origin/main = e96bf987d5e6e8ec8d7a3756eda38e8948931c4a, a single-parent squash commit (parent 36e8af970d10e35bcdcff047df7d92a20b46d754) titled "Sync main: stage 2 geography + documentation cleanup (87 commits) (#38)".
+
+Content integrity was verified before any action: tree of e96bf987 equals tree of 6ad2e149 (8551150b147333dfeb31c6cba83c8d00158b78c6); after aligning local main, `npm run verify` passed all 5 steps (stateHash e330a76c, 7f18f2ed) and `npm test` passed 33 files / 421 tests. No content was lost.
+
+History: the 87-commit chain (spec → impl → review per slice) is preserved locally by tag `archive/pre-squash-2026-12-17` → 6ad2e149 and remains viewable on GitHub in PR #38 (Commits tab). The first-parent line of main carries one squashed commit instead. Undo was impossible (the repository ruleset forbids force-pushes to main) and unnecessary (trees are equal).
+
+Decisions: (1) local main was reset to origin/main (e96bf987) so future PRs diff cleanly; future slices build on e96bf987. (2) For future sync PRs the owner should enable «Allow merge commits» in repository settings (Settings → General → Pull Requests) — pending owner action. (3) The remote head branch was auto-deleted by GitHub after merge; its full history stays reachable via PR #38.
+
+## ADR 35: GEO-18 freight — ships as enterprises, cargo in transit, pay on arrival
+
+Spec `spec/geo-freight.md` (GEO-18 + the ENT-01 slice, owner canon 17.12). First cargo-transit
+mechanic: goods get weight and volume, freight contracts move them between islands with travel
+time, and money for goods and freight posts only on arrival. Zero behaviour change for every
+existing scenario: all six golden hashes and every liveness pin stayed byte-identical.
+
+**D1. A ship is an ordinary enterprise with a `ShipModule`; there is no new top-level entity.**
+`ShipModule = {kind: 'ship', id, capacityWeight, capacityVolume}` (integers `>= 1`) joins the
+`EnterpriseModule` union, so ships are created, stepped, taxed and charged upkeep by the existing
+enterprise and sink code. `Enterprise.island` stays the HOME island and is never mutated (the
+GEO-04 account-derivation invariant is untouched); the actual position lives in the transient
+`world.shipPositions` (`shipId -> islandId`), initialized to the home island and changed only by a
+delivery. Ships never hold cargo in their own stock (carrier model) and never trade or produce.
+
+**D2. Goods carry optional integer `weightPerUnit` / `volumePerUnit`, default `1`.** Both are
+optional fields of `GoodConfig`, validated as integers `>= 1` by `createMarket`; a ship loads at
+most `floor(capacityWeight / weightPerUnit)` and `floor(capacityVolume / volumePerUnit)` units.
+Existing scenarios declare neither field, so their market config and every hash are unchanged.
+
+**D3. A freight contract IS the cargo-in-transit record (CONCEPT §14).** At departure the quantity
+leaves the supplier's stock and exists only inside the contract; at arrival it enters the
+receiver's stock. `FreightContract = {id, ship, from, to, good, quantity, pricePerUnit, feePerUnit,
+departTick, arrivalTick, state}`, `state` in `scheduled | in_transit | delivered | failed`. Seeded
+ids are explicit and must not start with `auto-`; AI ids are `auto-${tick}-${shipId}`.
+
+**D4. Pay on arrival, no escrow, no prepayment, no new posting reason.** At the arrival tick the
+receiver pays `quantity × pricePerUnit` to the supplier and `quantity × feePerUnit` to the ship,
+both with the existing reason `contract_pay`; nothing is posted at departure. A zero fee posts
+nothing at all: `post()` rejects non-positive amounts, so the fee posting is skipped when
+`feePerUnit === 0` instead of counting a rejected posting (L8 requires zero rejections). The
+balance pre-check plus both postings are assumed atomic, exactly like the existing contract
+execution (contracts.ts:121-170).
+
+**D5. Ship AI is the standing framework order «make profit» — deterministic, no RNG, no direct
+orders in this slice.** Every idle ship (no `scheduled` / `in_transit` contract) scans candidates in
+a fixed order — goods in declared config order, suppliers on the ship's current island by
+`compareId`, receivers on other islands by `compareId` — keeps the strictly greatest fee (first in
+scan order on ties) and departs immediately. A haul is profitable when `receiverPrice >=
+supplierPrice + feePerUnit` with `feePerUnit = feePerUnitPerTick × islandDistance`; the quantity is
+`min(supplier stock, receiver room, weight bound, volume bound, floor(receiverBalance / (supplier
+price + feePerUnit)))`. The system consumes no randomness, so the same seed gives the same
+`stateHash`.
+
+**D6. Failure semantics: a short supplier fails the contract permanently; a blocked arrival waits
+without a timeout.** A `scheduled` contract whose supplier lacks the stock at `departTick` becomes
+`failed` (no goods move, no postings). An `in_transit` contract whose receiver has no room for the
+whole quantity or cannot cover `quantity × (pricePerUnit + feePerUnit)` stays `in_transit` and is
+retried every tick — no timeout, no partial delivery, no cancellation in this slice (documented
+limitation, not an oversight).
+
+**D7. Opt-in system and conditional canonical keys: every existing hash is unchanged.** The `ships`
+system (`LegacySystem`, id `ships`) is appended after the six default systems only when the scenario
+has a `freight` section; `stage2CanonicalState` appends `freight` (contract tuples in array order)
+and `shipPositions` (`[shipId, island]` sorted by ship id) after `ownership`, and only when the
+section exists — even for an empty contract array. Scenarios without the section serialize exactly
+as before.
+
+**D8. Scenario `data/scenarios/stage2-freight.json` (seed 42, 300 ticks) — calibration.** Islands
+`core` / `fringe`, one route of 3 ticks, one good `ore` (weight 2, volume 3), ships `ship-01` /
+`ship-02` (capacity 40 weight / 90 volume), one seeded contract `seed-1` (10 units at 900, fee 30,
+`departTick` 1). Recorded behaviour: `seed-1` departs on tick 1 and delivers on tick 4; the wedge
+`fringe − core` is 20 on tick 1 (below the fee 30, so no AI haul) and 40 on tick 2, where `ship-01`
+creates `auto-2-ship-01` with quantity 20 (weight-bound: `floor(40/2) = 20 < floor(90/3) = 30`),
+which delivers on tick 5. Freight fees posted to the two ship accounts total 900 (300 + 600), no
+posting is rejected, and both ships idle at `fringe` afterwards (no back-haul: the core price is
+below the fringe price plus the fee). Frozen hash: `fdf5b79d` (`tests/freight.test.ts`).
+
+**Erratum to spec §6 wording (not a behaviour change).** §6 says "seeded haul departs tick 1, both
+deliver at tick 4". The seeded haul does deliver on tick 4, but the AI haul cannot exist on tick 1
+(the wedge 20 is below the fee 30) and therefore delivers on tick 5; §9 already allows the test to
+follow the recorded deterministic behaviour. The spec file is left verbatim.
+
+**Verification.** `npm run typecheck` clean; `npm test` 34 files / 437 tests green (16 of them in
+the new `tests/freight.test.ts`); `npm run verify` all 5 steps ok with `stateHash: e330a76c,
+7f18f2ed`. All six golden hashes (`e330a76c`, `7f18f2ed`, `9ac6efb1`, `5c308457`, `ba69e527`,
+`8c8787ad`) and every liveness pin (`8c8787ad` stage2-live, `9276d099` stage2-corp, `f5c4cebb`
+stage2-shares, `69d95c8f` / `859d40c1` stage2-islands/deadzone, `a5ee7979` / `57686967`
+stage2-frontier, `6a6dab5c` / `209307ea` stage2-boom, `1ae69e00` / `76f58e7a` stage2-money) stayed
+byte-identical.
+
+**Deferred.** Direct ship orders and player-controlled routing; escrow or prepayment; arrival
+timeouts, cancellation and partial delivery; multi-leg routes and transshipment; ship fuel, energy
+or wear; cargo insurance and piracy; freight price discovery (the fee is a scenario rate); the
+freight UI.
+
+## ADR 36: planet-anchor (PLN) — planet outside the registry, emission buy leg, burn sell leg
+
+**Status.** Accepted by the architect spec `spec/planet-anchor.md` (base `f4f319c`); implementation
+on branch `work/planet-anchor`.
+
+**D1. The planet is a special counterparty outside the enterprise registry, with no account.**
+A scenario MAY declare `planet: {premiumBp?, goods?: [{id, bidStart?, risePerUnit?}]}`. Missing
+section → `world.planet === null` and behavior byte-identical to before. The planet has no ledger
+account, no island/location check, is not an enterprise and never enters ownership or market
+machinery: it trades with any enterprise on any island. The planet trades ALL declared goods;
+unlisted goods use `bidStart = good.basePrice`, `risePerUnit = 0`. `premiumBp` defaults to `2000`
+(owner canon C1/C2/C3; configurable for scenario experiments) and must be an integer `>= 0`.
+
+**D2. Prices are integer-only and derived on demand; `received` is the only mutable planet state.**
+`bid(g) = bidStart(g) + received(g) × risePerUnit(g)` (monotone non-decreasing, no ceiling, no
+stop); `ask(g) = bid(g) + ceil(bid(g) × premiumBp / 10000)` with
+`ceil(a / b) = floor((a + b − 1) / b)`. No RNG, no new LegacySystem, no cached price state.
+
+**D3. Planet BUYS from an enterprise = emission; action `planet_sell`.**
+Guards run before any posting: `world.planet !== null`, enterprise exists, good exists,
+`quantity >= 1`, enterprise stock `>= quantity`, `quantity × bid(g) >= 1`; failures return
+`planet.*` with no state change. Effect:
+`post(mint → enterprise.accountId, quantity × bid(g), 'emission')` — legal because the source is
+mint and the reason is emission (mint may go negative). If `post` returns false →
+`planet.post_failed` with no state change. On success `received[g] += quantity` and the
+enterprise's stock decreases by quantity.
+
+**D4. Planet SELLS to an enterprise = burn; action `planet_buy`.**
+Guards: `world.planet !== null`, enterprise exists, good exists, `quantity >= 1`,
+`quantity × ask(g) >= 1`, enterprise balance `>= quantity × ask(g)`, storage room `>= quantity`
+(failures: `planet.no_money`, `planet.no_room`, etc., no state change). Effect:
+`post(enterprise.accountId → mint, quantity × ask(g), 'market_pay')` — posting TO mint with a
+non-emission reason is legal in the existing ledger; the mint balance rises (less negative), so net
+emitted money decreases and money leaves circulation. On success enterprise stock increases by
+quantity; `received` is UNCHANGED (the bid rises only from units the planet has bought, never from
+its own sales).
+
+**Posting-reason stretch and deferred item (owner-merge).** The burn leg intentionally reuses the
+existing reason `market_pay` («Оплата сделки на рынке») because introducing a dedicated
+`planet_pay` reason requires touching protected paths (`src/core/ledger.ts`, reason validation,
+`data/rules/posting-reasons.json`, `tests/ledger.test.ts`). That is a deliberate stretch recorded
+here as an owner-merge follow-up: add `planet_pay` when protected files may be changed.
+
+**D5. Policy hook is replace-not-add inside the existing per-good branches.**
+When `world.planet !== null`, in `decideBotActions`:
+- sell branch (existing condition `stock > sellAbove`): if `bid(g) > local market price`, emit
+  `planet_sell` for `stock − reserve` (if `> 0`) INSTEAD of the market sell order;
+- buy branch (existing condition `stock < buyUpTo`): if `ask(g) < local market price` (and
+  `ask(g) >= 1`), emit `planet_buy` for
+  `min(storage room, floor(balance / ask(g)))` (if `>= 1`) INSTEAD of the market buy order. The
+  planet-buy quantity is bounded only by room and balance, NOT by `buyUpTo − stock` (owner-approved:
+  a cheap planet is drained to capacity).
+With `world.planet === null`, `decideBotActions` output is byte-identical to before. `stepBots`
+forwards both planet actions through the same `applyAction` path as other actions.
+
+**D6. Canonical state: conditional key `planet` appended last after `shipPositions`.**
+Key order: `…, contracts, deposits, ownership, freight, shipPositions, planet`. Present iff
+`world.planet !== null` (even when empty `[]`); value is `[goodId, received]` tuples only for goods
+with `received > 0`, sorted by goodId. `premiumBp`, `bidStart` and `risePerUnit` are config and not
+hashed. Old scenarios have no key and keep all existing hashes.
+
+**D7. Scenario `data/scenarios/stage2-planet.json` (seed 42, 50 ticks) — calibration.**
+Ore market price crashes below the planet bid; planet emission postings begin on tick 3 and
+`received(ore)` reaches 530 by tick 50. Bots buy food from the planet (ask 120 below local price
+500), exercising the `market_pay` burn leg to mint. Zero rejected postings across the run. Frozen
+hash: `81f9b6c8` (`tests/planet.test.ts`). Note: spec §3/D5 parenthetical describes `sellAbove` as
+a price threshold, but the existing policy branch (preserved byte-identically) fires on
+`stock > sellAbove`; the hook follows the existing branch condition.
+
+**Verification.** `npm run typecheck` clean; `npm test` 35 files / 465 tests green (28 of them in
+the new `tests/planet.test.ts`); `npm run verify` all 5 steps ok with `stateHash: e330a76c,
+7f18f2ed`. All six golden hashes (`e330a76c`, `7f18f2ed`, `9ac6efb1`, `5c308457`, `ba69e527`,
+`8c8787ad`) and every liveness pin (`8c8787ad` stage2-live, `9276d099` stage2-corp, `f5c4cebb`
+stage2-shares, `69d95c8f` / `859d40c1` stage2-islands/deadzone, `a5ee7979` / `57686967`
+stage2-frontier, `6a6dab5c` / `209307ea` stage2-boom, `1ae69e00` / `76f58e7a` stage2-money) and
+the freight frozen hash `fdf5b79d` stayed byte-identical.
+
+**Deferred.** Dedicated `planet_pay` reason (owner-merge, needs protected ledger/reason files);
+planet UI/CLI scenario presentation; multiple planets or location-scoped planets; planet inventory
+and logistics; dynamic premium; planet-driven price discovery.
+
+## ADR 37: tech-ladder — planet tech tiers, burn purchases, 0.7^n price curve (TEC-01/02/03/05)
+
+**Context.** Canon TEC-01/02/03/05 makes the planet the sole source of technologies: a
+technology is first opened at the planet, becomes buyable in space once it is obsolete there,
+the first purchase is astronomical and each next one 30 % cheaper, and payment burns (owner C1).
+Owner rulings: Q3 (obsolescence = the planet has opened the NEXT tier, not a timer), Q12/Q25
+(price counter `n` = accumulated purchases per technology, monotone, decoupled from licence
+lifecycle; floor = scenario `priceFloor`), 2026-12-17 00:22 (a technology can only be bought
+from the planet and can never be sold), PLN-04 (planet development metric = cumulative received
+volume in units over all goods, `totalReceived`).
+
+**Decisions D1–D12.**
+
+- D1 Scenario section `techs: [{id, basePrice, priceFloor, openAtReceived}]` — world-level,
+  sibling of `planet`, in planet-opening order; `basePrice >= 1`, `1 <= priceFloor <= basePrice`,
+  `openAtReceived >= 1`, thresholds strictly increasing, ids unique. Section present →
+  `world.techs` initialized; absent → `world.techs === undefined` and zero behaviour change for
+  all existing scenarios.
+- D2 Validation in `stage2` (Russian messages in the style of existing stage2 errors): `techs`
+  without a `planet` section; duplicate tech id; non-increasing threshold; `basePrice` /
+  `priceFloor` out of range (plus non-empty id and integer `openAtReceived >= 1`, checked in
+  `parseTechs`).
+- D3 Tier status is a PURE DERIVED function — no stored transition, no new system, no RNG.
+  `totalReceived(world)` = sum over goods of the planet's `received` (0 without a planet).
+  Tier k is opened iff `totalReceived >= openAtReceived[k]`; tier k is buyable in space iff tier
+  k is opened AND tier k+1 exists and is opened. The last tier can be opened but is never
+  buyable (no successor).
+- D4 Price curve per technology, integers only: `price(0) = basePrice`;
+  `price(n+1) = max(priceFloor, trunc(price(n) × 7000 / 10000))` (iterative trunc). Buyer n+1
+  pays `price(n)`; `n` = per-tech purchase counter, monotone, never reset.
+- D5 Action `TechBuyAction {type: 'tech_buy', enterprise, tech}` added to the `Action` union;
+  `applyAction` case `'tech_buy'` delegates to `buyTech` in the new `src/core/tech.ts`. Guards
+  in order: techs section present (`tech.no_techs`), enterprise (`tech.unknown_enterprise`),
+  `tech.unknown_tech`, `tech.not_buyable`, `tech.already_owned`, `tech.insufficient_funds`,
+  then `post(enterprise.account → mint, cost, 'market_pay')` (burn class, planet_buy
+  precedent); posting failure is `tech.post_failed`. Success increments the purchase counter
+  and adds the enterprise to the technology's owner set.
+- D6 Ownership registry: per tech a set of owning enterprise ids; canonical rows sort owners;
+  duplicates rejected.
+- D7 Bot policy hook `BotPolicy.techBuy?: {fractionBp}` (integer 1..10000, validated in
+  `validatePolicy`). If present and `world.techs` exists, at most ONE `tech_buy` per enterprise
+  per tick: the first tech in scenario array order that is buyable, not already owned, and
+  costs no more than `trunc(balance × fractionBp / 10000)` (budget is a guard only; the
+  remaining-money bookkeeping for orders is untouched). Absent field or absent `world.techs` →
+  no tech actions and byte-identical behaviour for all existing scenarios.
+- D8 Canonical state: conditional key `techs` appended LAST after `planet`, present iff the
+  scenario has a `techs` section; value sorted by tech id, rows `[techId, n, ownersSorted]`.
+  Tier status is not stored and the technology configuration is not hashed.
+- D9 No new system, no RNG, no tick-loop change: purchases only via `applyAction`; the policy
+  hook emits at most one action per bot per tick.
+- D10 No island restriction this slice (the planet is world-level, single-island scenario) —
+  documented deferral.
+- D11 No effect on production/capabilities this slice — a pure sink; TEC-10 effect design waits
+  for owner input on what bonuses modify.
+- D12 Scenario `data/scenarios/stage2-techs.json` — calibration below.
+
+**Posting-reason stretch.** Technology purchase reuses the existing reason `market_pay` (same
+deliberate stretch as `planet_buy`, ADR 36) because `POSTING_REASONS` is a closed list of 9 in
+the protected ledger and `data/rules/posting-reasons.json`; a dedicated `tech_pay` reason is an
+owner-merge follow-up, not part of this slice.
+
+**Calibration (`stage2-techs`, seed 42, 1000 ticks).** The miner's 5000 ore crashes the local
+ore price below the planet bid and sells everything to the planet on tick 3 (`received(ore) =
+5000`, `totalReceived` crosses 1000 and 3000 on tick 3); the two buyers (`techBuy: {fractionBp:
+5000}`, 300000 each) buy `smelting` on tick 4: 50000 then 35000 (burn sum 85000, exactly 2
+`market_pay` postings to mint); `refining` (last tier) is never buyable. Final canonical
+`techs` = `[['refining', 0, []], ['smelting', 2, ['buyer1', 'buyer2']]]`. Zero rejected
+postings across the run. Frozen hash: `6731213f` (`tests/tech.test.ts`).
+
+**Verification.** `npm run typecheck` clean; `npm test` 36 files / 492 tests green (27 of them
+in the new `tests/tech.test.ts`); `npm run verify` all 5 steps ok with `stateHash: e330a76c,
+7f18f2ed`. All six golden hashes (`e330a76c`, `7f18f2ed`, `9ac6efb1`, `5c308457`, `ba69e527`,
+`8c8787ad`) and every pre-existing pin (`8c8787ad` stage2-live, `9276d099` stage2-corp,
+`f5c4cebb` stage2-shares, `69d95c8f` / `859d40c1` islands/deadzone, frontier, boom, money,
+geo-freight pins, `81f9b6c8` stage2-planet) stayed byte-identical.
+
+**Deferred.** Island restriction; technology effect on production/capabilities (TEC-04/TEC-10,
+owner input pending); licences (TEC-06/08/09 — sellable, revocable; separate spec); TEC-07
+price drift superseded by Q25 (licences affect capacity, not price); infinite technologies
+(engine agnostic, any number of tiers in scenario data; owner confirm #5 pending); dedicated
+`tech_pay` reason (owner-merge); technology UI/CLI presentation.
+
+## ADR 38: licences — capacity slots (burn), paid issuance, resale chain, revocation cascade (TEC-06/08/09)
+
+**Context.** Canon TEC-06 (a licence is a tradable asset, sellable to others, the price to
+subsidiaries may be lower but need not, there is NO free grant), TEC-08 (a technology has
+capacity that grows from spending credits; the greater it is, the more can be applied inside the
+company and handed out to others — this prevents one owner from giving the technology to
+everybody), TEC-09 (resale is allowed; each link is bounded by its own capacity). Owner rulings:
+2026-12-17 00:22 (licences are sellable and revocable; the technology itself can only be bought
+from the planet and can NEVER be sold — ownership transfer is forbidden, now and later), Q22
+(capacity slot purchases BURN: «вливания сгорают», the same sink class as TEC-05), Q4 (resale is
+bounded by the capacity register — a slot is re-registered to the new holder, never duplicated),
+Q25 (licences affect CAPACITY, not the tech price curve — TEC-07 price drift is superseded),
+C6 (a licence is not defined via holding/group membership; "price to subsidiaries may be lower"
+is just the seller's price freedom, any price ≥ 1). Architect conventions for this spec: capacity
+is per (enterprise, tech); one slot bounds one ACTIVE licence issued by that enterprise; the
+issuance right is owning the tech OR holding ≥ 1 active licence of it; revocation is free and
+cascades over the licence tree.
+
+**Decisions D1–D12.**
+
+- D1 Scenario: each `techs` entry gets an optional `slotPrice` (integer `>= 1`); absent →
+  capacity/licences are DISABLED for that tech (`licence.capacity_disabled`) and every existing
+  scenario stays byte-identical; present → enabled. Validation message (stage2 style, checked in
+  `parseTechs`): `stage2: сценарий "${scenario.id}": у технологии "${techId}" slotPrice должен
+  быть ≥ 1`.
+- D2 Per-tech runtime state extends the tech-ladder register: `slots` (`enterpriseId ->
+  integer > 0`), `licences` (active records, plus `nextLicenceId` — monotone per tech, first
+  id `= 1`, stored as the NEXT id so it is absent/`0` until the first licence is issued).
+- D3 A licence record is `{id, issuer, holder, parent}`; `parent` is `'own'` (the issuer owns the
+  tech) or the id of the active licence held as the issuance basis. Issuance right = owns the
+  tech OR holds ≥ 1 active licence of it. `usedSlots(E, T)` = number of active licences of `T`
+  with `issuer === E`.
+- D4 Three new actions in `applyAction`, guard names/error style as merged `TechBuy` (reason
+  codes prefixed `licence.`): `tech_capacity_buy {enterprise, tech, slots}` (`unknown_tech` →
+  `capacity_disabled` → `invalid_slots` → `insufficient_funds`, cost `slots × slotPrice`;
+  success: `post(ent → mint, cost, 'market_pay')` BURN, `slots[ent] += slots`);
+  `tech_licence_sell {seller, buyer, tech, price}` (`seller_no_right` → `no_free_grant` →
+  `self_deal` → `capacity_disabled` → `capacity_full` → `insufficient_funds`; success:
+  `post(buyer → seller, price, 'market_pay')` ordinary transfer, basis `'own'` or the smallest-id
+  active licence the seller holds, new record `{id: nextLicenceId++, issuer: seller, holder:
+  buyer, parent: basis}`); `tech_licence_revoke {enterprise, tech, licenceId}` (`unknown_licence`
+  → `not_issuer`; success: the licence and all its descendants over `parent` are removed, no
+  money movement). Registry check (`licence.no_techs`) and enterprise existence
+  (`licence.unknown_enterprise`) run first, exactly like the merged `buyTech`, which added
+  `tech.unknown_enterprise` before the guards listed in ADR 37 D5.
+- D5 Capacity invariant: for every tech `T` and enterprise `E`, `usedSlots(E, T) <= slots(E, T)`;
+  enforced at issuance, never violated by construction.
+- D6 Bot hook `BotPolicy.licence?: {capacityBuys: [{tech, slots}], licenceSells: [{tech, price,
+  buyer}]}`, validated in `validatePolicy` (unknown tech via an optional `techIds` argument
+  passed by stage2, `slots >= 1`, `price >= 1`, non-empty `buyer` different from the seller).
+  Hooks run AFTER the existing `techBuy` hook, at most ONE capacity buy and ONE licence sell per
+  bot per tick — the first entry in array order whose guards pass, checked by the same pure
+  functions the actions use, so a bot never emits an action that would be rejected. A
+  `capacityBuys` entry `{tech, slots: N}` is the DESIRED TOTAL capacity: the hook buys
+  `N − slots(E, T)` in one action. (Reading note: the literal "≤ 1 capacity buy per tick, first
+  affordable entry" would re-buy a slot every tick forever — buyer1 would burn 5000 credits per
+  tick and the §5/§6 expected burns `{50000, 5000, 5000}` and slots `{buyer1: 1, buyer2: 1}`
+  could never be reached; the target-capacity reading reproduces §5/§6 exactly.) Absent section
+  or absent `world.techs` → zero change for all existing scenarios. No bot rule for revocation.
+- D7 Canonical: a tech row stays the tech-ladder triple `[techId, n, ownersSorted]` and gains a
+  fourth element — an object with conditional keys in fixed order: `slots` (sorted
+  `[entId, count]` pairs, iff ≥ 1 enterprise with slots > 0), `licences` (sorted by id
+  `[id, issuer, holder, parent]`, iff ≥ 1 active licence), `nextLicenceId` (iff > 0). No
+  conditional key → the plain triple, so the `stage2-techs` pin stays BYTE-IDENTICAL (verified).
+  The conditional `techs` key still sits last, after `planet`.
+- D8 No RNG, no timers, no new system; all transitions go through the three actions; the planet
+  never issues or holds licences (it is not an enterprise, C2).
+- D9 Money conservation: capacity purchases follow the `planet_buy`/`tech_buy` burn class (mint
+  may go negative, `totalMoney() === 0` holds); licence payments are ordinary
+  enterprise-to-enterprise postings and never touch `mint`.
+- D10 Tech ownership is NEVER transferable: no action moves tech ownership; only the planet sells
+  technologies (tech-ladder).
+- D11 No island/market restriction on licence deals (same deferral as tech-ladder).
+- D12 Docs: `MECHANICS.md` `## Licences` (D3/D5 invariants, the three actions, burn class,
+  TEC-07 superseded note, deferrals) and this ADR.
+
+**Posting-reason stretch.** Capacity purchases and licence deals reuse `market_pay` (same
+deliberate stretch as `planet_buy`/`tech_buy`, ADR 36/37) because `POSTING_REASONS` is a closed
+list of 9 in the protected ledger and `data/rules/posting-reasons.json`; dedicated
+`capacity_pay` / `licence_pay` reasons are owner-merge follow-ups. Burns and licence deals are
+told apart by the counterparty: a burn lands on `mint`, a licence deal moves money between two
+enterprise accounts.
+
+**Calibration (`stage2-licences`, seed 42, 1000 ticks).** Capacity buys on tick 1 (buyer1 −5000,
+buyer2 −5000, both to `mint`), the miner sells its 5000 ore to the planet on tick 3
+(`received(ore) = 5000`, both tiers open), buyer1 buys `smelting` on tick 4 (−50000 burn, the
+buyer2 policy has no `techBuy`), and on tick 5 the chain runs: buyer2 pays buyer1 20000 (licence
+id 1, parent `'own'`), then buyer3 pays buyer2 12000 (licence id 2, parent 1). Capacity is full
+for both issuers afterwards, so the hooks stop. Burns `{50000, 5000, 5000}` (sum 60000), licence
+transfers `{20000, 12000}` (sum 32000). Final canonical `techs` =
+`[['refining', 0, []], ['smelting', 1, ['buyer1'], {slots: [['buyer1', 1], ['buyer2', 1]],
+licences: [[1, 'buyer1', 'buyer2', 'own'], [2, 'buyer2', 'buyer3', 1]], nextLicenceId: 3}]]`;
+balances buyer1 265000, buyer2 287000, buyer3 288000, `totalMoney() === 0`; zero rejected
+postings. Frozen hash: `6749a0b9` (`tests/licence.test.ts`).
+
+**Verification.** `npm run typecheck` clean; `npm test` 37 files / 507 tests green (15 of them in
+the new `tests/licence.test.ts`); `npm run verify` all 5 steps ok with `stateHash: e330a76c,
+7f18f2ed`. All six golden hashes (`e330a76c`, `7f18f2ed`, `9ac6efb1`, `5c308457`, `ba69e527`,
+`8c8787ad`) and every pre-existing pin (`8c8787ad` stage2-live, `9276d099` stage2-corp,
+`f5c4cebb` stage2-shares, `69d95c8f` / `859d40c1` islands/deadzone, frontier, boom, money,
+geo-freight pins, `81f9b6c8` stage2-planet, `6731213f` stage2-techs) stayed byte-identical.
+
+**Deferred.** Leasing with periodic payment as a contract kind (TEC-09 first half — needs a
+contract-kind extension, separate spec); technology effect on production/capabilities (TEC-10 —
+what bonuses modify is unnamed in canon, owner input pending); internal applications of capacity
+(slots are bound to issued licences only); island/market restriction on licence deals; planet-side
+licences (C2); dedicated `capacity_pay`/`licence_pay` posting reasons (owner-merge); licence
+UI/CLI presentation.
+
+## ADR 39: stage-3 UI shell — scenario loader, stage2 adapter, read-only screens (spec ui-e1)
+
+**Decision.** The UI is a shell over the real stage2 engine; the prototype dashboard stays as a
+legacy mode rendered UNCHANGED.
+
+- **Loader (`src/ui/loader.ts`).** `import.meta.glob('/data/scenarios/*.json', { eager: true })`:
+  synchronous, no fetch, pure, deterministic order by file name. Kind is detected by data shape
+  exactly like `src/sim/cli.ts`, stage2 checked FIRST: `Array.isArray(json.enterprises)` →
+  `stage2`, `Array.isArray(json.markets)` → `prototype`, else `unknown`. All 16 files present at
+  base are listed: 14 `stage2`, 1 `prototype` (`prototype-market.json`), 1 `unknown`
+  (`base.json`). (The spec text says 15 entries / 13 stage2 — stale count written before
+  `stage2-licences.json` landed; the matrix follows the real directory.)
+- **Stage2 adapter (`src/ui/stage2Engine.ts`).** `createStage2Engine({ scenario, seed })` mirrors
+  `src/ui/engine.ts`: rAF + accumulator, `MAX_TICKS_PER_FRAME = 600`, elapsed cap 250 ms, speeds
+  `0|1|10|100`, `subscribe` → unsubscribe, `setSpeed`, `step()` (exactly 1 tick via `stepStage2`,
+  works at any speed), `stop()`. One `Stage2Snapshot` per frame and per `step()`, never per tick;
+  `hash = stage2StateHash(world)`, `totalMoney = totalMoney(ledger)`. Adapter equivalence: 50
+  `step()` calls equal `runStage2(world, 50)` by `stage2StateHash` on `stage2-planet.json`
+  (`tests/ui/stage2Engine.test.ts`).
+- **Snapshot.** Single read-only contract: `seed, speed, tick, dateText, hash, totalMoney, goods,
+  accountsCount, enterprises[], markets[], contracts[], postings[] (recentPostings(ledger, 200),
+  names via ledger.accounts.get(id)?.name ?? id), planet|null, techs|undefined, geography|null,
+  depositsCount, ownershipRows[], freightContracts|undefined, shipPositions|undefined`.
+  Balances/prices/payments stay integer cents; formatting is display-only.
+- **Shell (`src/ui/shell.tsx`, `src/ui/main.tsx`).** Selector lists file/id/name/kind badge with a
+  seed input (default 42); stage2 → `createStage2Engine` + `Stage2App`; prototype →
+  `createEngine` + existing `<App engine/>`; unknown → error card «Неизвестный формат сценария» +
+  file name; engine/world construction throws are caught and shown as error cards with the
+  message; «сменить сценарий» returns to the selector and disposes the engine on change/unmount.
+  `main.tsx` renders only `<Shell/>`.
+- **Stage2 app (`src/ui/stage2App.tsx`).** Header (scenario name, seed, tick, dateText, 8-char
+  hash prefix, totalMoney, speed buttons, «шаг») and tabs: «Сводка», «Предприятия», «Рынки»,
+  «Договоры», «Проводки», «Планета и техи» (hidden iff no planet AND no techs). All tables are
+  read-only; `applyAction` is not called anywhere in the UI (player actions → spec ui-e2).
+  Postings feed: newest-first, up to 200 records, reason and account dropdowns («все» + distinct
+  values present), line «N из M», empty state «Проводок пока нет», `formatMoney`, integer ticks.
+  Screen field mapping follows core interfaces only: enterprise `name` is the ledger account
+  name, `balanceCents` guarded via `ledger.accounts.has`, `isBot = world.policies.has(id)`,
+  `island` present iff geography; `Market` carries no stock/capacity, so market rows show price,
+  basePrice, floor, cap and current-tick buy/sell order counts and quantities; `Planet` has
+  `received` and per-good bidStart/risePerUnit (no stock field); techs show tier id, basePrice,
+  priceFloor, openAtReceived, opened (totalReceived >= openAtReceived), purchases, owners,
+  optional slotPrice, plus per-tech slots and active licences (id/issuer/holder/parent).
+- **Money formatter (`src/ui/format.ts`).** `formatMoney(cents)` → sign + space thousands +
+  comma decimals + « кр»; `0 → «0,00 кр»`, `123456789 → «1 234 567,89 кр»`, `-50 → «-0,50 кр»`;
+  string arithmetic keeps `MAX_SAFE_INTEGER` exact. One formatter for all new screens; the
+  prototype dashboard keeps its own `money.format` (app.tsx untouched).
+- **Test setup (`vite.config.ts`).** `include: ['tests/**/*.test.{ts,tsx}']`,
+  `environmentMatchGlobs: [['tests/ui/**', 'happy-dom']]`, node stays the default environment.
+  devDeps pinned: `happy-dom@21.0.4`, `@testing-library/preact@3.2.6`.
+- **Unchanged.** `src/core/*`, `src/prototype/*`, `src/sim/*`, `src/ui/app.tsx`,
+  `src/ui/engine.ts`, `data/*`, `MECHANICS.md`, existing tests (including layers/purity) —
+  zero diff; the `ui/engine.ts → prototype/market.ts` layer edge is preserved. Golden hashes and
+  pins byte-identical.
+
+**Why.** The owner must be able to open any real scenario and watch the stage2 world read-only
+before any action UI exists; a single adapter and snapshot keep the world behind core helpers and
+make future player actions (ui-e2) the only mutation path.
+
+**Rejected alternatives.** Async `fetch` of scenario files (breaks the static Vite build);
+a generic engine loop abstraction (duplicates nothing yet; the engine.ts pattern is copied as
+specified); changing the prototype dashboard to the new formatter (app.tsx must stay byte-
+identical); player actions, metrics/aggregates, theme or map in this slice (deferred to ui-e2 /
+ui-e3); editing layers/purity tests (forbidden).
+
+**Verification.** `npm run typecheck` clean; `npm test` 41 files / 522 tests green (37 files /
+507 tests pre-existing untouched + 4 new UI files / 15 tests); `npm run verify` — `verify: OK,
+all 5 steps passed (stateHash: e330a76c, 7f18f2ed)`; `npm run build` succeeds (vite build with
+import.meta.glob); `tests/layers.test.ts` and `tests/purity.test.ts` green unedited; golden pins
+unchanged (`8c8787ad`, `81f9b6c8`, `6731213f`, `6749a0b9`).
+
+**Deferred.** Player actions panel + refusal message map (ui-e2); schematic SVG map,
+determinism panel, speed slider + fast-forward (ui-e2); metrics panel, aggregates tab, snapshot
+export/import, dark theme, viewport/contrast pass (ui-e3); pixel-art pass (UI mile phase 2).

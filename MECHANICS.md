@@ -88,8 +88,9 @@ bots: stepBots(world)   — registry system #1, inside the tick
   -> world: step(world)
   -> enterprises: for each enterprise in ascending id: stepEnterprise(enterprise, sources of that enterprise)
   -> contracts: stepContracts(world.contracts, enterprisesById, world.ledger, world.tick)
-  -> market: stepMarket(world.market, world.enterprises, world.ledger, world.tick)
+  -> market: stepMarkets(world) — for each island in ascending id: stepMarket(market, enterprises of that island, world.ledger, world.tick)
   -> sinks: stepSinks(world)
+  -> ships: stepShips(world)   — only when the scenario has a freight section (appended after the six defaults)
 ```
 
 - Bots are registry system #1 **inside** `stepStage2`: every runner (CLI, bench, tests) performs a
@@ -399,6 +400,261 @@ Source: `src/core/contracts.ts`.
   `stepContracts`. Contracts are added only by the `createContract` action.
 - No fines, no manual cancellation. `stepContracts` iterates in `(from, to, good)` order.
 
+## Freight (GEO-18)
+
+Sources: `src/core/freight.ts`, `src/core/enterprise.ts` (`ShipModule`), `src/core/market.ts`
+(`weightPerUnit` / `volumePerUnit`), `src/core/stage2.ts` (freight section, canonical keys).
+
+- A ship is an ordinary enterprise whose modules include a `ShipModule`
+  (`{kind: 'ship', id, capacityWeight, capacityVolume}`, both integers `>= 1`). There is no new
+  top-level entity: `Enterprise.island` stays the HOME island (GEO-04 untouched) and the actual
+  position lives in the transient `world.shipPositions` (`shipId -> islandId`), initialized to the
+  home island and changed only by a delivery.
+- Goods carry optional integer `weightPerUnit` / `volumePerUnit` (default `1`); a ship loads at most
+  `floor(capacityWeight / weightPerUnit)` and `floor(capacityVolume / volumePerUnit)` units of a
+  good.
+- A freight contract is the cargo-in-transit record (CONCEPT §14): at departure the quantity leaves
+  the supplier's stock and exists ONLY inside the contract; at arrival it enters the receiver's
+  stock. A ship never holds cargo in its own stock (carrier model).
+- `FreightContract = {id, ship, from, to, good, quantity, pricePerUnit, feePerUnit, departTick,
+  arrivalTick, state}` with `state` in `scheduled | in_transit | delivered | failed`. Seeded ids are
+  explicit and must not start with `auto-`; AI ids are `auto-${tick}-${shipId}`.
+- Pay on arrival (owner Q36/G-C1): at the arrival tick the receiver pays `quantity × pricePerUnit`
+  to the supplier and `quantity × feePerUnit` to the ship, both with the existing reason
+  `contract_pay`. No prepayment, no escrow, no money at departure, no new posting reason.
+- Tick order of the `ships` system: (a) departures, (b) arrivals, (c) AI creation. Departures
+  iterate `world.freight` in array order: a `scheduled` contract with `departTick <= tick` departs at
+  the first such tick; if the supplier lacks the stock the contract becomes `failed` permanently
+  (no goods move, no postings). Arrivals iterate in array order: an `in_transit` contract with
+  `arrivalTick <= tick` delivers only when the receiver has room for the whole quantity AND its
+  balance covers `quantity × (pricePerUnit + feePerUnit)`; otherwise it waits one tick and retries
+  (no timeout in this slice — documented limitation). A zero fee posts nothing.
+- Ship AI = the standing framework order «make profit»: every idle ship (no `scheduled` or
+  `in_transit` contract) deterministically picks the most profitable haul of the current tick.
+  Candidates are scanned in a fixed order — goods in declared config order, suppliers on the ship's
+  current island by `compareId`, receivers on other islands by `compareId`; a haul is profitable
+  when `receiverPrice >= supplierPrice + feePerUnit` with `feePerUnit = feePerUnitPerTick ×
+  islandDistance`; the quantity is `min(supplier stock, receiver room, weight bound, volume bound,
+  floor(receiverBalance / (supplierPrice + feePerUnit)))`; the strictly greatest fee wins (first in
+  scan order on ties). The goods leave the supplier immediately and the contract is born
+  `in_transit` with `departTick = tick`, `arrivalTick = tick + distance`.
+- No randomness: the system consumes no RNG, so the same seed gives the same `stateHash`.
+- Ships pay upkeep like any enterprise (sinks unchanged), never submit market orders (no policy) and
+  never produce (no production module).
+- Canonical state: two conditional keys after `ownership` — `freight` (contract tuples `[id, ship,
+  from, to, good, quantity, pricePerUnit, feePerUnit, departTick, arrivalTick, state]` in array
+  order) and `shipPositions` (`[shipId, island]` sorted by ship id). Both are present iff the
+  scenario has a `freight` section, even when the contract array is empty; scenarios without the
+  section hash byte-identically to before.
+
+## Planet (spec planet-anchor)
+
+Sources: `src/core/planet.ts`, `src/core/action.ts`, `src/core/policy.ts`,
+`src/core/stage2.ts`, `data/scenarios/stage2-planet.json`.
+
+- Optional scenario section `planet: {premiumBp?, goods?: [{id, bidStart?, risePerUnit?}]}`.
+  `premiumBp` is an integer `>= 0` (default `2000`); `goods` entries must reference a declared
+  good, with no duplicates, and `bidStart` / `risePerUnit` integers `>= 0` (defaults:
+  `good.basePrice` and `0`). The planet trades EVERY declared good. Missing section means
+  `world.planet === null`, no planet actions, no policy hook and no `planet` canonical key:
+  existing scenarios stay byte-identical.
+- The planet is a special counterparty OUTSIDE the enterprise registry with NO account of its
+  own: no ledger account, no island/location checks, never in ownership or market logic. It can
+  trade with any enterprise on any island.
+- Formulas use integer arithmetic only, with no randomness:
+  `bid(g) = bidStart(g) + received(g) × risePerUnit(g)`;
+  `ask(g) = bid(g) + ceil(bid(g) × premiumBp / 10000)`, where
+  `ceil(a / b) = floor((a + b − 1) / b)`. `received` (cumulative units the planet has BOUGHT from
+  enterprises) is the ONLY mutable planet state; the planet's own sales never change it. There
+  is no ceiling and no stop on `bid` (owner canon C3).
+- `planet_sell` (enterprise sells to the planet = EMISSION). Guards before any posting:
+  `planet.no_planet`, `planet.unknown_enterprise`, `planet.unknown_good`, `planet.bad_quantity`,
+  `planet.no_stock` (enterprise stock < quantity), `planet.zero_amount`
+  (quantity × bid < 1). Effect:
+  `post(mint → enterprise.account, quantity × bid(g), 'emission')` (the mint may go negative);
+  if the posting fails → `planet.post_failed` with no state change; on success
+  `received[g] += quantity` and enterprise stock `-= quantity`. Money is created.
+- `planet_buy` (enterprise buys from the planet = BURN). Guards before any posting:
+  `planet.no_planet`, `planet.unknown_enterprise`, `planet.unknown_good`, `planet.bad_quantity`,
+  `planet.zero_amount` (quantity × ask < 1), `planet.no_money` (balance < quantity × ask),
+  `planet.no_room` (storage room < quantity). Effect:
+  `post(enterprise.account → mint, quantity × ask(g), 'market_pay')` (posting TO mint with a
+  non-emission reason is legal); if the posting fails → `planet.post_failed` with no state
+  change; on success enterprise stock `+= quantity` and `received` is UNCHANGED. The mint balance
+  rises (less negative), so net emitted money decreases: money leaves circulation. `market_pay`
+  is an intentional stretch (closest existing reason); a dedicated `planet_pay` reason is
+  deferred because it needs protected ledger/reason files (owner-merge item).
+- Policy hook inside the existing per-good branches of `decideBotActions` (no new triggers):
+  the sell branch (existing condition `stock > sellAbove`) emits `planet_sell` for
+  `stock − reserve` when `bid(g) > local market price`, INSTEAD of the market sell order; the
+  buy branch (existing condition `stock < buyUpTo`) emits `planet_buy` for
+  `min(storage room, floor(balance / ask(g)))` when `ask(g) < local market price` (and
+  `ask(g) >= 1`), INSTEAD of the market buy order. Planet-buy quantity is bounded by room and
+  balance only, NOT by `buyUpTo − stock` (a cheap planet is drained to capacity). The local
+  market price is exactly the accessor/value the existing branch reads for the good on the bot's
+  island in the same tick. Without a planet, `decideBotActions` output is byte-identical to
+  before. `stepBots` forwards both planet actions through the same `applyAction` path.
+- Canonical state: conditional key `planet` appended LAST, after `shipPositions`; value is the
+  array of `[goodId, received]` tuples for goods with `received > 0`, sorted by goodId. The key
+  is present iff `world.planet !== null` (even when its array is empty `[]`). `premiumBp`,
+  `bidStart` and `risePerUnit` are configuration, not canonical state. Old scenarios have no key.
+- Scenario `data/scenarios/stage2-planet.json` (seed 42, 50 ticks): the ore price falls below
+  the planet bid, so planet emission postings start on tick 3 and `received(ore)` reaches 530 by
+  tick 50; bots buy food from the planet at ask 120 below the local price 500, exercising the
+  `market_pay` burn leg to mint. Zero rejected postings; frozen hash `81f9b6c8`
+  (`tests/planet.test.ts`).
+
+## Technologies (spec tech-ladder)
+
+Sources: `src/core/tech.ts`, `src/core/action.ts`, `src/core/policy.ts`,
+`src/core/stage2.ts`, `data/scenarios/stage2-techs.json`, `tests/tech.test.ts`.
+
+- Optional scenario section `techs: [{id, basePrice, priceFloor, openAtReceived}]`, sibling of
+  `planet` (world-level, single ladder). `basePrice` integer `>= 1`, `priceFloor` integer with
+  `1 <= priceFloor <= basePrice`, `openAtReceived` integer `>= 1`; thresholds MUST strictly
+  increase down the array; ids are unique. A `techs` section without a `planet` section is a
+  validation error — the planet is the sole source of technologies. Missing section means
+  `world.techs === undefined`, no `tech_buy` actions, no `techs` canonical key: existing
+  scenarios stay byte-identical.
+- Lifecycle (TEC-01/02, owner Q3 answer): the tier status is a PURE DERIVED function and is
+  never stored. The planet development metric is `totalReceived(world)` = sum over all goods of
+  the planet's `received` units (PLN-04; `0` without a planet). Tier `k` (1-based array order) is
+  OPENED iff `totalReceived >= openAtReceived[k]`; tier `k` is BUYABLE in space iff tier `k` is
+  opened AND tier `k+1` exists and is opened — a technology becomes obsolete at the planet
+  first. The last tier can be opened but is never buyable: there is no successor.
+- Price curve (TEC-03, owner Q12/Q25 ruling), integers only, per technology:
+  `price(0) = basePrice`; after each successful purchase
+  `price(n+1) = max(priceFloor, trunc(price(n) × 7000 / 10000))` (30 % cheaper, iterative trunc,
+  the same trunc discipline as market price deltas). Buyer `n+1` pays `price(n)`; `n` is the
+  per-technology purchase counter — monotone, never reset, decoupled from any licence lifecycle.
+- Action `tech_buy` (`TechBuyAction {type: 'tech_buy', enterprise, tech}`) goes through
+  `applyAction` like every other action. Guards before any posting: `tech.no_techs` (the world
+  has no techs section), `tech.unknown_enterprise`, `tech.unknown_tech`, `tech.not_buyable` (the
+  D3 gate), `tech.already_owned` (the enterprise already holds the technology),
+  `tech.insufficient_funds` (balance < cost); a posting failure is `tech.post_failed` with no
+  state change. Effect: `post(enterprise.account → mint, cost, 'market_pay')` — the same burn
+  class as `planet_buy` (ADR 36): the mint balance rises, so money leaves circulation. On
+  success the purchase counter grows by one and the enterprise joins the technology's owner set.
+- Ownership registry (D6): each technology has a set of owning enterprise ids; an enterprise may
+  hold many technologies, a technology many owners; duplicates are rejected. A technology can
+  ONLY be bought from the planet and can NEVER be sold (owner ruling 2026-12-17 00:22).
+- Policy hook `techBuy?: {fractionBp}` on `BotPolicy` (integer `1..10000`, checked by
+  `validatePolicy`). When present and `world.techs` exists, `decideBotActions` emits at most ONE
+  `tech_buy` per bot per tick: the FIRST technology in scenario array order that is buyable
+  (D3), not already owned, and whose cost fits `trunc(balance × fractionBp / 10000)`. The budget
+  is a guard only — the balance and the remaining-money bookkeeping for orders are untouched.
+  Absent field or absent `world.techs` → no technology actions and byte-identical old behaviour.
+- Canonical state (D8): conditional key `techs` appended LAST, after `planet`; present iff the
+  scenario has a `techs` section (even with no purchases). Value is rows
+  `[techId, n, ownersSorted]` sorted by technology id, owners sorted by id. Tier status is not
+  stored (it is derived from the planet) and the technology configuration (`basePrice`,
+  `priceFloor`, `openAtReceived`) is not hashed.
+- The purchase posting reason is `market_pay` — the same deliberate stretch as `planet_buy`;
+  a dedicated `tech_pay` reason is an owner-merge follow-up because `POSTING_REASONS` is a
+  closed list in the protected ledger and reason data.
+- Calibration (`data/scenarios/stage2-techs.json`, seed 42, 1000 ticks): the miner's 5000 ore
+  crashes the local ore price below the planet bid and sells everything to the planet on tick 3
+  (`received(ore) = 5000`, `totalReceived` crosses both 1000 and 3000); the two buyers with
+  `techBuy: {fractionBp: 5000}` and 300000 each buy `smelting` on tick 4 — 50000 then 35000
+  (burn sum 85000, exactly two `market_pay` postings to mint); `refining` (last tier) is never
+  buyable. Final canonical `techs` = `[['refining', 0, []], ['smelting', 2, ['buyer1',
+  'buyer2']]]`. Zero rejected postings; frozen hash `6731213f` (`tests/tech.test.ts`).
+- Deferred (documented, not built): island restriction (no island check this slice — the planet
+  is world-level); the effect of technologies on production/capabilities (TEC-04/TEC-10 pending
+  owner input on what bonuses modify); licences (TEC-06/08/09 — sellable and revocable per the
+  owner ruling, separate spec); TEC-07 price drift with active licences is superseded by the Q25
+  ruling (licences affect capacity, not price); infinite technologies (the engine is agnostic —
+  a scenario may list any number of tiers; owner confirm #5 pending); dedicated `tech_pay` reason.
+
+## Licences (spec licences)
+
+Sources: `src/core/licence.ts`, `src/core/tech.ts`, `src/core/action.ts`, `src/core/policy.ts`,
+`src/core/stage2.ts`, `data/scenarios/stage2-licences.json`, `tests/licence.test.ts`.
+
+- Optional per-tech scenario field `slotPrice` (integer `>= 1`) in a `techs` entry. Absent →
+  capacity and licences are DISABLED for that technology (`licence.capacity_disabled`), so every
+  existing scenario (including `stage2-techs`) stays byte-identical; present → enabled. A bad
+  value is a validation error (`stage2: сценарий "…": у технологии "…" slotPrice должен быть ≥ 1`).
+- Per-tech runtime state (extends the tech-ladder register, canonical in D7): `slots`
+  (`enterpriseId -> integer > 0`, bought capacity), `licences` (active licence records) and
+  `nextLicenceId` (monotone id counter per technology, first id `= 1`; absent/`0` until the first
+  licence is issued). A licence record is `{id, issuer, holder, parent}`, where `parent` is
+  `'own'` (the issuer owns the technology) or the id of the active licence the issuer held as the
+  issuance basis (TEC-06/08/09: a licence is a tradable asset, resale is allowed, each link is
+  bounded by its own capacity — owner Q4 ruling: a slot is bound to one ACTIVE issued licence).
+- Rights and capacity (D3/D5). `usedSlots(E, T)` = number of active licences of `T` with
+  `issuer === E`. **Capacity invariant: for every technology `T` and enterprise `E`,
+  `usedSlots(E, T) <= slots(E, T)`** — enforced at issuance, never violated by construction.
+  Issuance right for `T` = the enterprise owns `T` (tech-ladder owner registry) OR holds at
+  least one active licence of `T`. Tech ownership itself is NEVER transferable (owner ruling
+  2026-12-17 00:22): the planet is the only seller of technologies and no action moves ownership.
+- Actions (all through `applyAction`; guards run before any posting, a failure changes nothing):
+  - `tech_capacity_buy {enterprise, tech, slots}` (`slots >= 1`). Guards: `licence.no_techs`,
+    `licence.unknown_enterprise`, `licence.unknown_tech`, `licence.capacity_disabled`,
+    `licence.invalid_slots`, `licence.insufficient_funds` (cost `= slots × slotPrice`); posting
+    failure is `licence.post_failed`. Effect: `post(enterprise.account → mint, cost,
+    'market_pay')` — capacity purchases BURN (owner Q22: «вливания сгорают»), the same sink class
+    as `tech_buy` and `planet_buy`; then `slots[E] += slots`.
+  - `tech_licence_sell {seller, buyer, tech, price}`. Guards: `licence.no_techs`,
+    `licence.unknown_enterprise`, `licence.unknown_tech`, `licence.seller_no_right`,
+    `licence.no_free_grant` (`price < 1` — TEC-06: there is NO free grant),
+    `licence.self_deal` (`buyer === seller`), `licence.capacity_disabled`,
+    `licence.capacity_full` (`usedSlots(seller, T) >= slots(seller, T)`),
+    `licence.insufficient_funds` (buyer balance `< price`); posting failure is
+    `licence.post_failed`. Effect: `post(buyer.account → seller.account, price, 'market_pay')` —
+    an ORDINARY enterprise-to-enterprise transfer, not a burn and not emission — plus a new
+    record `{id: nextLicenceId, issuer: seller, holder: buyer, parent: basis}`, where `basis` is
+    `'own'` if the seller owns the technology, otherwise the smallest-id active licence of `T`
+    held by the seller.
+  - `tech_licence_revoke {enterprise, tech, licenceId}`. Guards: `licence.no_techs`,
+    `licence.unknown_enterprise`, `licence.unknown_tech`, `licence.unknown_licence`,
+    `licence.not_issuer` (only the issuer may revoke, and revocation is free). Effect: the
+    licence and ALL its descendants die (transitive closure over `parent` among the active
+    licences of `T`); no money moves, `slots` and `nextLicenceId` are unchanged — revocation only
+    frees the issuer's used slots.
+- Bot policy hook `licence?: {capacityBuys: [{tech, slots}], licenceSells: [{tech, price,
+  buyer}]}` on `BotPolicy` (validated in `validatePolicy`: unknown tech, `slots` integer `>= 1`,
+  `price` integer `>= 1`, non-empty `buyer` different from the seller). When present and
+  `world.techs` exists, `decideBotActions` runs AFTER the `techBuy` hook and emits at most ONE
+  `tech_capacity_buy` and at most ONE `tech_licence_sell` per bot per tick: the first entry in
+  array order whose guards pass (guards are checked by the same pure functions the actions use,
+  so a bot never emits an action that would be rejected). A `capacityBuys` entry `{tech, slots: N}`
+  is the DESIRED TOTAL capacity: the hook buys `N − slots(E, T)` (one action) while the
+  enterprise has less than `N` slots of that technology. Absent section or absent `world.techs`
+  → no licence actions and byte-identical behaviour for all existing scenarios. There is no bot
+  rule for revocation (revocation is covered by direct action tests).
+- Canonical state (D7): a technology row stays the tech-ladder triple `[techId, n, owners]` and
+  gains a fourth element — an object with CONDITIONAL keys in fixed order: `slots` (pairs
+  `[enterpriseId, count]` sorted by id, present iff at least one enterprise has slots > 0),
+  `licences` (rows `[id, issuer, holder, parent]` sorted by id, present iff at least one active
+  licence) and `nextLicenceId` (present iff > 0). No conditional key → the row is the plain
+  triple, which keeps the `stage2-techs` pin byte-identical. The conditional `techs` key itself
+  still sits last, after `planet`.
+- Money (D9): capacity purchases follow the burn class (the mint balance rises, `totalMoney()
+  === 0` holds); licence payments are ordinary transfers between enterprise accounts. `mint`
+  never moves for a licence sale.
+- Calibration (`data/scenarios/stage2-licences.json`, seed 42, 1000 ticks): capacity buys on
+  tick 1 (buyer1 −5000, buyer2 −5000, both burned to mint), the miner sells its 5000 ore to the
+  planet on tick 3 (`received(ore) = 5000`, both tiers open), buyer1 buys `smelting` on tick 4
+  (−50000 burn), the two licence deals happen on tick 5 — buyer2 pays buyer1 20000 (licence id 1,
+  parent `'own'`), then buyer3 pays buyer2 12000 (licence id 2, parent 1). Final canonical `techs` =
+  `[['refining', 0, []], ['smelting', 1, ['buyer1'], {slots: [['buyer1', 1], ['buyer2', 1]],
+  licences: [[1, 'buyer1', 'buyer2', 'own'], [2, 'buyer2', 'buyer3', 1]], nextLicenceId: 3}]]`;
+  burns `{50000, 5000, 5000}` (sum 60000), licence transfers `{20000, 12000}` (sum 32000);
+  `received(ore) = 5000`; zero rejected postings; frozen hash `6749a0b9` (`tests/licence.test.ts`).
+- The posting reason of both capacity purchases and licence deals is `market_pay` — the same
+  deliberate stretch as `planet_buy`/`tech_buy`, because `POSTING_REASONS` is a closed list in the
+  protected ledger and `data/rules/posting-reasons.json`; dedicated `capacity_pay`/`licence_pay`
+  reasons are owner-merge follow-ups.
+- Superseded: TEC-07 price drift with active licences (owner Q25 — licences affect CAPACITY, not
+  the technology price curve, so `techPrice` never reads the licence register).
+- Deferred (documented, not built): leasing with periodic payment as a contract kind (TEC-09
+  first half — needs a contract-kind extension, separate spec); the effect of technologies on
+  production/capabilities (TEC-10 — what bonuses modify is unnamed in canon, owner input
+  pending); internal applications of capacity (slots are bound to issued licences only); island
+  or market restriction on licence deals (same deferral as tech-ladder); planet-side licences
+  (the planet is a special counterparty and never issues or holds licences).
+
 ## Ownership register
 
 Source: `src/core/ownership.ts`.
@@ -489,13 +745,19 @@ Source: `src/core/action.ts`.
 - `applyAction(world, action): ActionResult` where `ActionResult = { ok: boolean, reason: ActionReason }`.
   Every player and bot action goes through it; it never throws (a `try/catch` maps any malformed
   input to `bad_action`).
-- The reason set is a closed union of **14 codes**: `ok` plus 13 rejection codes:
-  `unknown_action`, `bad_action`, `unknown_enterprise`, `unknown_account`, `unknown_good`,
+- The reason set is a closed union of **23 codes**: `ok` plus 13 legacy rejection codes
+  (`unknown_action`, `bad_action`, `unknown_enterprise`, `unknown_account`, `unknown_good`,
   `bad_quantity`, `bad_side`, `bad_contract`, `same_party`, `self_trade`, `no_money`, `no_goods`,
-  `no_space`.
+  `no_space`) and 9 planet rejection codes (`planet.no_planet`, `planet.unknown_enterprise`,
+  `planet.unknown_good`, `planet.bad_quantity`, `planet.no_stock`, `planet.zero_amount`,
+  `planet.no_money`, `planet.no_room`, `planet.post_failed`).
 - Actions are plain serialisable data (JSON). Current actions: `placeOrder`
-  (`enterpriseId`, `good`, `side`, `quantity`) and `createContract`
-  (`from`, `to`, `good`, `quantityPerPeriod`, `pricePerUnit`, `periodTicks`, `totalPayments?`).
+  (`enterpriseId`, `good`, `side`, `quantity`), `createContract`
+  (`from`, `to`, `good`, `quantityPerPeriod`, `pricePerUnit`, `periodTicks`, `totalPayments?`),
+  `planet_sell` (`enterpriseId`, `goodId`, `quantity`) and `planet_buy`
+  (`enterpriseId`, `goodId`, `quantity`). Planet guards and effects live in `src/core/planet.ts`
+  and are invoked from `applyAction`; `planet_sell` posts emission from mint, `planet_buy` posts
+  `market_pay` to mint (see `## Planet`).
 - All conditions are checked before any mutation; a rejected action leaves the world unchanged.
 - `placeOrder` checks the enterprise, the side, a positive integer quantity, the good, the account,
   self-trading (an existing opposite-side order of the same enterprise and good), and for a buy the
@@ -519,7 +781,7 @@ Closed list `POSTING_REASONS` in `src/core/ledger.ts` (mirrored by `data/rules/p
 | `trade_fee` | trade commission (prototype) |
 | `tax` | market sale tax (stage 2 sinks); ship tax (prototype) |
 | `upkeep` | enterprise upkeep per tick (stage 2 sinks); fleet upkeep (prototype) |
-| `market_pay` | market trade payment (stage 2 market) |
+| `market_pay` | market trade payment (stage 2 market); planet burn-leg payment to mint |
 | `contract_pay` | contract period payment |
 | `energy_pay` | payment for consumed power (stage 2 sinks) |
 
@@ -555,6 +817,24 @@ of companies with unique declared enterprise ids, `windowTicks` and `intervalTic
 `profitMultipleBp >= 0`, `floor >= 1`, `cap >= floor` with `baseValuationCents` inside
 `[floor, cap]`; any violation throws `stage2: сценарий "…" shareMarket…`. Omitted `shareMarket`
 means no `shares` system in the world registry.
+
+A stage2 scenario MAY also define a top-level `freight` object `{feePerUnitPerTick, contracts?}`
+(`FreightConfig`). At world creation `feePerUnitPerTick` must be an integer `>= 0` and the section
+requires an `islands` section with routes; per seeded contract `{id, ship, from, to, good, quantity,
+pricePerUnit, feePerUnit, departTick}` the id must be unique and must not start with `auto-`,
+`ship`/`from`/`to` must be declared enterprises, the ship must have a `ShipModule`,
+`from.island !== to.island`, the ship's home island must equal `from.island`, the good must be
+declared, `quantity >= 1`, `pricePerUnit >= 1`, `feePerUnit >= 0`, `departTick >= 0`,
+`islandDistance(from.island, to.island)` must exist and a ship may carry at most one seeded
+contract; any violation throws `freight: сценарий "…" …`. Omitted `freight` means no `ships` system
+in the world registry and no `freight` / `shipPositions` canonical keys.
+
+A stage2 scenario MAY also define a top-level `planet` object
+`{premiumBp?, goods?: [{id, bidStart?, risePerUnit?}]}` (`PlanetConfig`). `premiumBp` defaults
+to `2000`; each goods row must reference a declared good and appear at most once;
+`premiumBp`, `bidStart` and `risePerUnit` must be integers `>= 0`. Any violation throws
+`stage2: сценарий "…" planet…`. Omitted `planet` means `world.planet === null` and no `planet`
+canonical key.
 
 ## Metrics
 
@@ -618,6 +898,16 @@ system is opt-in and transient (`world.systems` never enters `stage2CanonicalSta
 canonical key was added. The new scenario `stage2-shares` pins its own hash in its own test
 (`tests/shares-liveness.test.ts`, seed 42, 1000 ticks) separately.
 
+Spec `geo-freight` (GEO-18 freight) also leaves all six hashes **unchanged**: the `ships` system is
+opt-in and transient, and the two new canonical keys (`freight`, `shipPositions`) appear only for
+scenarios with a `freight` section. The new scenario `stage2-freight` pins its own hash in
+`tests/freight.test.ts` (seed 42, 300 ticks, `fdf5b79d`) separately.
+
+Spec `planet-anchor` (planet) also leaves all six hashes and every existing liveness/freight pin
+**unchanged**: the conditional canonical key `planet` is appended last only when the scenario has
+a `planet` section, and the policy hook is a pure conditional. The new scenario `stage2-planet`
+pins its own hash in `tests/planet.test.ts` (seed 42, 50 ticks, `81f9b6c8`) separately.
+
 ## Invariants
 
 - The sum of all balances, including `mint`, is `0` (`totalMoney(ledger) === 0`); `checkInvariant`
@@ -636,6 +926,21 @@ canonical key was added. The new scenario `stage2-shares` pins its own hash in i
   (`trade_buy` is excluded from `operatingProfit`, so trading cannot move its own price input);
   every share transfer goes through `executeShareDeal` (money and shares together or not at all);
   and share deals conserve bp — `totalHeldBp` is unchanged by trading on every tick.
+- Freight invariants: cargo in transit exists only inside its contract record (it leaves the
+  supplier at departure and enters the receiver at arrival, never a ship's own stock), money for
+  goods and freight is posted only on arrival (`contract_pay`), and a ship's position changes only
+  by a delivery.
+- Planet invariants: the planet has no account and never enters the enterprise registry; its
+  `received[g]` changes only by the exact quantity of a successful `planet_sell`, never by
+  `planet_buy`; bid/ask are derived purely from `received` and integer config; every guard runs
+  before `post`, and a failed posting changes neither stock nor `received`.
+- Licence invariants: for every technology `T` and enterprise `E`, `usedSlots(E, T) <= slots(E,
+  T)` (capacity is enforced at issuance and can only be relaxed by buying more capacity or by
+  revoking a licence); a licence is never granted for free (`price >= 1`); a licence sale moves
+  money only between enterprise accounts (never to or from `mint`), while capacity purchases
+  burn to `mint`; revocation removes the licence together with its whole subtree over `parent`
+  and moves no money; technology ownership itself is never transferred by any action; and a
+  technology without `slotPrice` never accepts capacity or licence actions.
 - `src/core` is pure: no DOM, `Date.now`, `new Date`, `Math.random`, timers, `process`, `fetch`,
   `node:fs`, and no import of `src/prototype` (`tests/purity.test.ts`).
 

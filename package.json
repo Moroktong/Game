@@ -19,7 +19,9 @@
     "preact": "10.24.3"
   },
   "devDependencies": {
+    "@testing-library/preact": "3.2.6",
     "@types/node": "22.10.2",
+    "happy-dom": "21.0.4",
     "typescript": "5.7.2",
     "vite": "5.4.11",
     "vitest": "2.1.8"

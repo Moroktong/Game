@@ -1,12 +1,15 @@
 /**
- * Адаптер между миром этапа 2 и интерфейсом (spec ui-e1, D2/D3).
+ * Адаптер между миром этапа 2 и интерфейсом (spec ui-e1, D2/D3; spec ui-e2, D1).
  * Повторяет цикл src/ui/engine.ts: requestAnimationFrame + накопитель,
- * потолок 600 тиков за кадр, потолок 250 мс прошедшего времени, скорости
- * 0|1|10|100. Мир этапа 2 живёт в ядре; интерфейс получает только снимки
- * (Stage2Snapshot) и команды; шаг — stepStage2, единственный путь мутации
- * мира остаётся applyAction (здесь не вызывается).
+ * потолок 600 тиков за кадр, потолок 250 мс прошедшего времени, скорость —
+ * целое 0..1000 (setSpeed зажимает). Мир этапа 2 живёт в ядре; интерфейс
+ * получает только снимки (Stage2Snapshot) и команды; шаг — stepStage2, а
+ * единственный путь изменения мира снаружи шага — act → applyAction.
+ * Ускорение до тика (fastForwardTo) идёт чистыми батчами fastForwardBatch
+ * по ≤ MAX_TICKS_PER_FRAME тиков за кадр и возвращает прежнюю скорость.
  * Деньги в снимке — целые сотые доли кредита.
  */
+import { applyAction, type Action, type ActionResult } from '../core/action';
 import { formatGameDate, gameDate } from '../core/calendar';
 import { stockOf } from '../core/enterprise';
 import type { FreightState } from '../core/freight';
@@ -22,7 +25,8 @@ import {
 } from '../core/stage2';
 import { totalReceived } from '../core/tech';
 
-export type Stage2Speed = 0 | 1 | 10 | 100;
+/** Скорость мира: целое 0..1000 тиков в секунду (spec ui-e2, D1/D6). */
+export type Stage2Speed = number;
 
 export interface Stage2PostingView {
   tick: number;
@@ -162,6 +166,12 @@ export interface Stage2ShipPositionView {
   island: string;
 }
 
+/** Месторождение для карты: остров и товар (spec ui-e2, D4). */
+export interface Stage2DepositView {
+  island: string;
+  good: string;
+}
+
 export interface Stage2Snapshot {
   seed: number;
   speed: Stage2Speed;
@@ -179,9 +189,15 @@ export interface Stage2Snapshot {
   techs?: Stage2TechsView;
   geography: Stage2GeographyView | null;
   depositsCount: number;
+  /** Месторождения по островам (остров, товар) для схемы карты. */
+  deposits: Stage2DepositView[];
   ownershipRows: Stage2OwnershipRowView[];
   freightContracts?: Stage2FreightContractView[];
   shipPositions?: Stage2ShipPositionView[];
+  /** Игрок совершил хотя бы одно успешное действие (spec ui-e2, D1/D5). */
+  playerActed: boolean;
+  /** Цель ускорения до тика; null — ускорение не идёт (spec ui-e2, D1). */
+  fastForwardTarget: number | null;
 }
 
 export interface Stage2EngineOptions {
@@ -192,15 +208,52 @@ export interface Stage2EngineOptions {
 export interface Stage2Engine {
   getSnapshot(): Stage2Snapshot;
   subscribe(listener: (snapshot: Stage2Snapshot) => void): () => void;
-  setSpeed(speed: Stage2Speed): void;
+  /** Сценарий мира (для повторной сборки в проверке воспроизводимости). */
+  getScenario(): Stage2Scenario;
+  /** Скорость: целое 0..1000, зажимается (spec ui-e2, D1/D6). */
+  setSpeed(speed: number): void;
+  /** Действие игрока: синхронный applyAction + снимок + уведомление. */
+  act(action: Action): ActionResult;
+  /** Ускорение до тика: target > tick и ≤ tick + 100000; rAF-батчи по 600. */
+  fastForwardTo(targetTick: number): void;
   /** Ровно один тик и уведомление; работает на любой скорости. */
   step(): void;
   stop(): void;
 }
 
-const MAX_TICKS_PER_FRAME = 600;
-const MAX_ELAPSED_MS = 250;
-const RECENT_POSTINGS = 200;
+export const MAX_TICKS_PER_FRAME = 600;
+export const MAX_ELAPSED_MS = 250;
+export const RECENT_POSTINGS = 200;
+export const MIN_SPEED = 0;
+export const MAX_SPEED = 1000;
+export const FAST_FORWARD_LIMIT_TICKS = 100000;
+
+function clampSpeed(value: number): number {
+  if (!Number.isFinite(value)) return MIN_SPEED;
+  const whole = Math.trunc(value);
+  if (whole < MIN_SPEED) return MIN_SPEED;
+  if (whole > MAX_SPEED) return MAX_SPEED;
+  return whole;
+}
+
+/**
+ * Чистый батч ускорения: шагает мир к targetTick не более чем на limit
+ * тиков (по умолчанию MAX_TICKS_PER_FRAME) и возвращает число сделанных
+ * шагов. Цель достигнута или текущий тик уже не меньше цели — 0 шагов.
+ */
+export function fastForwardBatch(
+  world: Stage2World,
+  targetTick: number,
+  limit: number = MAX_TICKS_PER_FRAME,
+): number {
+  const remaining = targetTick - world.tick;
+  if (remaining <= 0 || limit <= 0) return 0;
+  const ticks = Math.min(Math.trunc(limit), remaining);
+  for (let index = 0; index < ticks; index += 1) {
+    stepStage2(world);
+  }
+  return ticks;
+}
 
 function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
@@ -210,7 +263,13 @@ function accountBalance(ledger: Stage2World['ledger'], id: string): number {
   return ledger.accounts.has(id) ? balance(ledger, id) : 0;
 }
 
-function buildSnapshot(scenario: Stage2Scenario, world: Stage2World, speed: Stage2Speed): Stage2Snapshot {
+function buildSnapshot(
+  scenario: Stage2Scenario,
+  world: Stage2World,
+  speed: Stage2Speed,
+  playerActed: boolean,
+  fastForwardTarget: number | null,
+): Stage2Snapshot {
   const ledger = world.ledger;
   const accountName = (id: string): string => ledger.accounts.get(id)?.name ?? id;
   const goods = scenario.goods.map((good) => good.id).sort(compareText);
@@ -393,6 +452,11 @@ function buildSnapshot(scenario: Stage2Scenario, world: Stage2World, speed: Stag
       .sort((left, right) => compareText(left.ship, right.ship));
   }
 
+  const deposits: Stage2DepositView[] = world.deposits.map((deposit) => ({
+    island: deposit.island,
+    good: deposit.good,
+  }));
+
   return {
     seed: world.seed,
     speed,
@@ -410,7 +474,10 @@ function buildSnapshot(scenario: Stage2Scenario, world: Stage2World, speed: Stag
     ...(techs !== undefined ? { techs } : {}),
     geography,
     depositsCount: world.deposits.length,
+    deposits,
     ownershipRows,
+    playerActed,
+    fastForwardTarget,
     ...(freightContracts !== undefined ? { freightContracts } : {}),
     ...(shipPositions !== undefined ? { shipPositions } : {}),
   };
@@ -421,13 +488,17 @@ export function createStage2Engine(options: Stage2EngineOptions): Stage2Engine {
   const world: Stage2World = createStage2World(scenario, options.seed);
 
   let speed: Stage2Speed = 1;
+  let previousSpeed: Stage2Speed = speed;
+  let fastForwardTarget: number | null = null;
+  let playerActed = false;
   let accumulator = 0;
   let lastTimestamp: number | null = null;
   let frame = 0;
   let disposed = false;
   const listeners = new Set<(snapshot: Stage2Snapshot) => void>();
 
-  const snapshot = (): Stage2Snapshot => buildSnapshot(scenario, world, speed);
+  const snapshot = (): Stage2Snapshot =>
+    buildSnapshot(scenario, world, speed, playerActed, fastForwardTarget);
 
   const notify = (): void => {
     const current = snapshot();
@@ -441,8 +512,25 @@ export function createStage2Engine(options: Stage2EngineOptions): Stage2Engine {
     }
   };
 
+  const finishFastForward = (): void => {
+    fastForwardTarget = null;
+    speed = previousSpeed;
+    accumulator = 0;
+    lastTimestamp = null;
+  };
+
   const loop = (timestamp: number): void => {
     if (disposed) return;
+
+    if (fastForwardTarget !== null) {
+      const target = fastForwardTarget;
+      fastForwardBatch(world, target, MAX_TICKS_PER_FRAME);
+      if (world.tick >= target) finishFastForward();
+      lastTimestamp = null;
+      notify();
+      frame = requestAnimationFrame(loop);
+      return;
+    }
 
     if (lastTimestamp === null) {
       lastTimestamp = timestamp;
@@ -473,13 +561,43 @@ export function createStage2Engine(options: Stage2EngineOptions): Stage2Engine {
         listeners.delete(listener);
       };
     },
+    getScenario() {
+      return scenario;
+    },
     setSpeed(next) {
-      speed = next;
+      const clamped = clampSpeed(next);
+      if (fastForwardTarget !== null) {
+        previousSpeed = clamped;
+      } else {
+        speed = clamped;
+      }
+      accumulator = 0;
+      lastTimestamp = null;
+      notify();
+    },
+    act(action) {
+      const result = applyAction(world, action);
+      if (result.ok) playerActed = true;
+      notify();
+      return result;
+    },
+    fastForwardTo(targetTick) {
+      if (!Number.isInteger(targetTick)) return;
+      if (targetTick <= world.tick) return;
+      if (targetTick > world.tick + FAST_FORWARD_LIMIT_TICKS) return;
+      if (fastForwardTarget !== null && targetTick <= fastForwardTarget) return;
+      if (fastForwardTarget === null) previousSpeed = speed;
+      speed = 0;
+      fastForwardTarget = targetTick;
+      accumulator = 0;
       lastTimestamp = null;
       notify();
     },
     step() {
       stepStage2(world);
+      if (fastForwardTarget !== null && world.tick >= fastForwardTarget) {
+        finishFastForward();
+      }
       notify();
     },
     stop() {

@@ -531,3 +531,155 @@ body {
     padding: 16px 18px 0;
   }
 }
+
+/* Действия, карта, детерминизм и скорость (spec ui-e2). */
+
+.controls__row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.controls__slider {
+  flex: 1 1 auto;
+}
+
+.controls__ff {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  flex: 1 1 auto;
+}
+
+.controls__ff .field {
+  flex: 1 1 110px;
+}
+
+.slider {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.field__hint {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.panel__note {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.action-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.action-result {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.action-result--ok {
+  color: var(--up);
+}
+
+.action-result--refusal {
+  color: var(--down);
+}
+
+.determinism {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.determinism__title {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.determinism__hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.determinism__result {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.determinism__result--ok {
+  color: var(--up);
+}
+
+.determinism__result--fail {
+  color: var(--down);
+}
+
+/* Схема карты: четыре цвета — фон, заливка узла, линия, текст. */
+
+.map {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+}
+
+.map__bg {
+  fill: var(--bg);
+}
+
+.map__route {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.map__node-circle {
+  fill: var(--surface-alt);
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.map__label {
+  fill: var(--text);
+  font-size: 14px;
+}
+
+.map__ship {
+  fill: var(--text);
+}
+
+.map__deposit {
+  fill: var(--accent);
+}
+
+.map__deposit-label {
+  fill: var(--text);
+  font-size: 11px;
+}
+
+.map__planet rect {
+  fill: var(--surface-alt);
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.map__planet-label {
+  fill: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}

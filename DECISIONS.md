@@ -1386,3 +1386,92 @@ unchanged (`8c8787ad`, `81f9b6c8`, `6731213f`, `6749a0b9`).
 **Deferred.** Player actions panel + refusal message map (ui-e2); schematic SVG map,
 determinism panel, speed slider + fast-forward (ui-e2); metrics panel, aggregates tab, snapshot
 export/import, dark theme, viewport/contrast pass (ui-e3); pixel-art pass (UI mile phase 2).
+
+## ADR 40: stage-3 UI actions, refusal map, schematic map, determinism panel, speed 0..1000 (spec ui-e2)
+
+**Decision.** The UI becomes a player surface over the real stage2 world: all eight Action types
+have forms, every core refusal literal has a Russian message, geography renders as a schematic
+SVG without coordinates, determinism is checked by seed-replay, and time is controlled by a
+0..1000 speed and fast-forward to a tick.
+
+- **Engine (`src/ui/stage2Engine.ts`).** `act(action: Action): ActionResult` is the ONLY mutation
+  path from the UI: synchronous `applyAction(world, action)` + snapshot rebuild + `notify()`,
+  sets `playerActed = true` on `ok`. `setSpeed(n: number)` clamps `Math.trunc` to 0..1000
+  (`Stage2Speed` is now `number`). `fastForwardTo(targetTick)` validates integer
+  `target > world.tick` and `≤ world.tick + 100000` (invalid targets are ignored, no throw),
+  forces `speed = 0`, exposes the goal in `snapshot.fastForwardTarget`, runs pure batches
+  `fastForwardBatch(world, target, MAX_TICKS_PER_FRAME = 600)` in the existing rAF loop until the
+  tick is reached, then restores the previous speed. `MAX_TICKS_PER_FRAME` stays 600 (per-frame
+  cap only). `getScenario()` exposes the scenario for the determinism panel (shell.tsx stays
+  byte-identical, so the scenario cannot come through props). Snapshot gains `playerActed`,
+  `fastForwardTarget`, and `deposits: {island, good}[]` (map markers; `depositsCount` stays).
+- **Actions panel (`src/ui/actions.tsx`, tab «Действия»).** One form per Action type selected by a
+  type dropdown: placeOrder (enterprise, good, side, quantity), createContract (from, to, good,
+  quantityPerPeriod, pricePerUnit in cents with hint «копейки за единицу», periodTicks, optional
+  totalPayments), planet_sell / planet_buy (enterprise, good, quantity), tech_buy (enterprise,
+  tech from snapshot techs), tech_capacity_buy (enterprise, tech, slots), tech_licence_sell
+  (seller, buyer, tech, price in cents), tech_licence_revoke (issuer, tech, licenceId from active
+  licences in the snapshot). Dropdowns come from the snapshot only. Client-side validation checks
+  INTEGER SHAPE only (fractional/empty number → inline hint «нужно целое число», submit blocked);
+  range guards (≥ 1, funds, rights, capacity) stay in the core so its refusal is shown honestly:
+  result line is «Принято» (green) or «Отказ: <русское сообщение> (<литерал>)» (red). All action
+  objects match `src/core/action.ts` field names (`enterpriseId` for placeOrder/planet_*,
+  `enterprise` for tech_*, `seller`/`buyer` for licence sell, `goodId` for planet_*).
+- **Refusal map (`src/ui/refusal.ts`).** `REFUSAL_MESSAGES: Record<string, string>` covers all
+  43 literals found in the core: 14 from `ActionReason` (13 base + 'ok'), 9 `planet.*`, 7
+  `tech.*`, 13 `licence.*`; `refusalMessage(reason)` returns the map value or the literal itself
+  (`'nonsense.code' → 'nonsense.code'`). T2 greps `'x.y'` literals from
+  `src/core/{planet,tech,licence}.ts` plus the `ActionReason` declaration from `action.ts` and
+  asserts both directions (no uncovered literal, no extra key).
+- **Schematic map (`src/ui/map.tsx`, tab «Карта», absent when `geography === null`).**
+  `renderMapGeometry(islands, routes)` is a pure function: N islands → N nodes on a circle
+  (viewBox 800×600, center 400×300, radius 240), sorted by id so input order does not matter;
+  M routes → M edges `{from, to}`. `SchematicMap` draws `rect` background, `line` per route,
+  `circle` node per island with `name ?? id` label, a distinct top-right «Планета» badge when
+  `planet !== null`, small dots at ship islands (`shipPositions`), and square markers with the
+  good id for each deposit on its island. Four colors only, via CSS classes: `--bg` (background),
+  `--surface-alt` (node fill / planet badge), `--accent` (lines, node stroke, deposit), `--text`
+  (labels, ship dots). No RNG, no coordinates, no libraries.
+- **Determinism panel (`src/ui/determinism.tsx`, block inside «Сводка»).** `replayHash(scenario,
+  seed, ticks, onProgress?)` is exported and chunked: fresh `createStage2World(scenario, seed)`,
+  steps `stepStage2` in chunks of `REPLAY_CHUNK_TICKS = 500`, calls `onProgress(done)` per chunk,
+  returns `stage2StateHash(world)`. The panel shows seed, tick and the full 8-hex hash; the
+  button «Проверить воспроизводимость» rebuilds the world and replays to the tick/hash captured
+  at click time in rAF chunks ≤ 500 ticks (progress % in the button label) and reports
+  «Совпадает ✓» / «НЕ совпадает ✗». Disabled with honest hints: after any successful player
+  action — «После ваших действий проверка недоступна — перезапустите сценарий» (there is no
+  action log in this slice), and above tick 2000 — «Доступно до тика 2000». Because replay is
+  asynchronous, if the engine advances while it runs the comparison can legitimately mismatch;
+  the panel reports exactly what was compared.
+- **Speed controls (`src/ui/stage2App.tsx`, D6).** Range slider 0..1000 (integer, default 1)
+  plus presets 0/1/10/100 (existing labels «Пауза», «x1», «x10», «x100»), «шаг» kept, and a
+  «До тика» number input + «ускорить до тика» button (client hint for target ≤ tick and >
+  tick + 100000). Tab order (D10): Сводка, Предприятия, Рынки, Договоры, Проводки, Планета и
+  техи, Карта, Действия. The planet tab keeps the merged ui-e1 label «Планета и техи» (spec
+  D10 writes «Планета-Техи-Лицензии», but `tests/ui/shell.test.tsx` is a protected pre-existing
+  test asserting the merged label; merged code wins).
+- **Unchanged / architecture.** No core, prototype, sim, data, scripts, workflow or other UI
+  files touched; no new dependencies; `purity.test.ts` green (no `balances.set`, only
+  `engine.act → applyAction` mutates the world outside `stepStage2`); `layers.test.ts` green
+  (ui imports core and ui only). `MECHANICS.md` untouched — no mechanics change.
+
+**Why.** The owner is the main beta tester and must be able to act through the one sanctioned
+mutation path, read every refusal in Russian, see island worlds schematically, verify that the
+seed reproduces the hash when nothing interfered, and control time precisely without waiting for
+real seconds.
+
+**Rejected alternatives.** Direct world access from UI components (forbidden by the purity and
+`applyAction`-only invariant); adding a scenario prop to `Stage2App` (would require editing the
+protected `shell.tsx`); passing a real `ships` list through new snapshot state for the map beyond
+`shipPositions`/`deposits` (kept minimal and additive); pixel coordinates in geography (deferred
+to phase 2); replaying the player's action log after interference (deferred, hence the honest
+disabled state); renaming the planet tab to the D10 sketch label (would break a protected test).
+
+**Verification.** `npm run typecheck` exit 0; `npm test` 45 files / 556 tests green (41 files /
+522 tests pre-existing untouched + 4 new UI files / 34 tests); `npm run verify` — `verify: OK,
+all 5 steps passed (stateHash: e330a76c, 7f18f2ed)`; `npm run build` exit 0; `tests/layers.test.ts`
+and `tests/purity.test.ts` green unedited; golden pins unchanged (`8c8787ad`, `81f9b6c8`,
+`6731213f`, `6749a0b9`).
+
+**Deferred (phase 2 candidates).** Player action log/replay for the determinism check after
+interference; zoom/pan and pixel-art sprites on the map; mobile/touch layout.
